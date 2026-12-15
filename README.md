@@ -273,3 +273,24 @@ Example unit tests that do not require connected hardware:
 ```
 
 The `fpga_live_*.py` scripts and device diagnostics may interact with real hardware. Check their connection and output behavior before running them.
+
+### FPGA fixed-frequency drive and continuous input
+
+On the FPGA app, stop PLL, sweeps, the Plotter, and automatic pressure
+control. Connect to the channel-A board and open **고정 주파수 구동 · I/Q** beside
+the reconnect control. Confirm the DAC selected in **Drive Output** before starting.
+The CSV records this channel as `FPGA_drive_output`. The PLL center and current drive are initial suggestions,
+not automatically applied. Choose a frequency and a bench-verified drive
+fraction, select a new CSV, then click **정지** when finished. Nothing is driven
+just by opening the dialog. No pressure outputs are changed by this mode.
+
+This uses the existing sweep preset's signed mixdown stream (including its AGC
+flag), but leaves the NCO at one frequency and does not run PLL tracking. Live
+curves show packet-level magnitude and phase summaries. The CSV retains each
+received I/Q pair, magnitude, phase and packet provenance after a short
+settling period. Counts are not calibrated volts; the I/Q stream is not raw ADC
+waveform. CSV time is host packet arrival, not device sample time (all pairs
+in one packet share it). Do not use this file as a PLL-frequency trace in
+Offline Particle Review. The new continuous acquisition path requires a bench
+check with the installed firmware. If the TCP connection is lost or a stop
+write fails, verify the output is off at the instrument.
