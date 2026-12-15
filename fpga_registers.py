@@ -17,6 +17,7 @@ NCO_CLOCK_HZ = 12_500_000.0
 NCO_MAX_HZ = UINT32_MAX * NCO_CLOCK_HZ / 2**32
 PLL_SAMPLE_PERIOD_S = 1e-8
 Q30 = 2**30
+DRIVE_OUTPUTS = ("DAC_A", "DAC_B")
 
 
 def pll_update_rate_hz(cic_rate: int) -> float:
@@ -95,6 +96,19 @@ class ModeFields:
     dac_a_output: int = 0
     dac_b_output: int = 0
     pll_datarate_decimation: int = 0
+
+    @classmethod
+    def for_drive(cls, output: str, **fields) -> ModeFields:
+        """Route the NCO (source 1) to one DAC without changing the ADC."""
+        if output not in DRIVE_OUTPUTS:
+            raise ValueError(f"Unknown drive output: {output}")
+        return cls(dac_a_output=int(output == "DAC_A"),
+                   dac_b_output=int(output == "DAC_B"), **fields)
+
+    @property
+    def drive_output(self) -> str | None:
+        return {(1, 0): "DAC_A", (0, 1): "DAC_B"}.get(
+            (self.dac_a_output, self.dac_b_output))
 
     def encode(self) -> int:
         fields = {

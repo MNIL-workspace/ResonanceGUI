@@ -127,7 +127,7 @@ class FPGAController:
         return values
 
     def apply_verified_sweep_preset(self, minimum_hz: float, maximum_hz: float,
-                                    drive_fraction: float) -> None:
+                                    drive_fraction: float, *, drive_output: str = "DAC_A") -> None:
         """Captured channel-A LockInSweep preset from working FPGA_Python GUI."""
         if self.channel != 0:
             raise ValueError("captured sweep preset is verified only for channel A")
@@ -135,6 +135,8 @@ class FPGAController:
             raise ValueError("sweep frequencies must lie in (0, 6.25 MHz)")
         if not 0 <= drive_fraction <= 1:
             raise ValueError("drive fraction must be in [0, 1]")
+        mode = ModeFields.for_drive(drive_output, enable_agc=True, send_data_to_pc=True,
+                                    run_nco_at_fixed_frequency=True, signal_of_interest=4)
         self.write_named("mode", 0)
         self.write_named("nco_gain", 0)
         preset = [
@@ -148,9 +150,6 @@ class FPGAController:
         for address, word in preset:
             self.tcp.write_register(address, word)
         self.write_named("nco_gain", round(drive_fraction * 0xFFFFFFFF))
-        mode = ModeFields(enable_agc=True, send_data_to_pc=True,
-                          run_nco_at_fixed_frequency=True,
-                          signal_of_interest=4, dac_a_output=1)
         self.write_named("mode", mode.encode())
         with self._state_lock:
             self.last_parameters = PLLUserParameters(

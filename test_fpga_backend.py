@@ -91,6 +91,17 @@ class HardwareBackendOrderingTests(unittest.TestCase):
         self.assertEqual(writes[-2], (0, 0))
         self.assertEqual(writes[-1], (19, 0))
 
+    def test_sweep_dac_b_preserves_channel_a_registers(self):
+        controller = FPGAController(NetworkProfile())
+        controller.tcp = FakeTCP()
+        with self.assertRaises(ValueError):
+            controller.apply_verified_sweep_preset(117000, 119000, .02, drive_output="invalid")
+        self.assertFalse(controller.tcp.writes)
+        controller.apply_verified_sweep_preset(117000, 119000, .02, drive_output="DAC_B")
+        self.assertEqual(controller.tcp.writes[-1], (0, 0x40040E))
+        controller.start_fixed(stream=True)
+        self.assertEqual(controller.tcp.writes[-1], (0, 0x40040F))
+
     def test_order_one_tracking_control_and_restart(self):
         controller = FPGAController(NetworkProfile())
         controller.tcp = FakeTCP()

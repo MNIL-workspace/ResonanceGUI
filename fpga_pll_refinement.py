@@ -542,6 +542,7 @@ class ClosedLoopDelayWorker(QThread):
             self.diagnostic.emit(dict(kind="selected_peak", peak=result["peak"]))
             selected = result["delay_turns"]
             result["context"]=dict(center_hz=p.frequency_hz,cic_rate=p.cic_rate,
+                                   drive_output=p.mode.drive_output,
                                    drive_fraction=p.drive_amplitude_fraction,agc=p.mode.enable_agc,
                                    pi_gain_scale=p.pi_gain_scale)
         except Exception as exc:

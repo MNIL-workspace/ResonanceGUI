@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
 import pyqtgraph as pg
 
 from fpga_backend import FPGAController, SimulatedFPGAController
-from fpga_registers import ModeFields, PLLUserParameters
+from fpga_registers import DRIVE_OUTPUTS, ModeFields, PLLUserParameters
 from fpga_transport import NetworkProfile
 from resonance_fit import assess_fit_quality, fit_complex_resonance
 from sweep_math import average_complex_samples
@@ -139,7 +139,8 @@ class SweepWorker(QThread):
                 self.controller.start_stream(signal="signed")
                 self.controller.apply_verified_sweep_preset(
                     float(self.frequencies[0]), float(self.frequencies[-1]),
-                    self.parameters.drive_amplitude_fraction)
+                    self.parameters.drive_amplitude_fraction,
+                    drive_output=self.parameters.mode.drive_output or "DAC_A")
                 self._pause(0.350)  # discard the captured preset's transition packets
                 self.controller.drain_stream(1000)
             else:
@@ -295,6 +296,8 @@ class FPGAWindow(QMainWindow):
         self.cic_rate = _integer(32767, 16, 32767)
         self.cic_shift = _integer(21, 0, 31)
         self.delay_turns = _double(0.079, 0, 1, 9, " turn")
+        self.drive_output_combo = QComboBox()
+        self.drive_output_combo.addItems(DRIVE_OUTPUTS)
         self.drive_fraction = _double(0.02, 0, 1, 6, " FS")
         self.stream_rate = _double(3051, 0.01, 1e7, 3, " Sa/s")
         fields = [
@@ -303,6 +306,7 @@ class FPGAWindow(QMainWindow):
             ("Loop order", self.loop_order), ("CIC rate", self.cic_rate),
             ("CIC shift", self.cic_shift), ("PLL delay", self.delay_turns),
             ("Drive amplitude", self.drive_fraction),
+            ("Drive Output", self.drive_output_combo),
             ("Measured stream rate", self.stream_rate),
         ]
         for index, (label, widget) in enumerate(fields):
@@ -436,10 +440,10 @@ class FPGAWindow(QMainWindow):
             pll_delay_turns=self.delay_turns.value(),
             drive_amplitude_fraction=self.drive_fraction.value(),
             feedback_gain=0.1,
-            mode=ModeFields(run=False, enable_agc=True,
+            mode=ModeFields.for_drive(self.drive_output_combo.currentText(),
+                            run=False, enable_agc=True,
                             send_data_to_pc=streaming,
                             run_nco_at_fixed_frequency=not tracking,
-                            dac_a_output=1,
                             signal_of_interest=(2 if tracking and
                                                 self.stream_choice.currentText() == "PLL amplitude"
                                                 else 0)))
