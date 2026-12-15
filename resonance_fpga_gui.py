@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
                              QSpinBox, QVBoxLayout, QWidget)
 
 from fpga_backend import FPGAController
+from fpga_fixed_drive_gui import FixedDriveDialog
 from fpga_delay_calibration import (positive_error_zero, refine_positive_error_zero,
                                     fine_zero_diagnostics, DelayCalibrationError)
 from fpga_pll_response import analyze_fpga_step_response, save_step_response, step_response_assessment
@@ -674,6 +675,29 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         button = QPushButton("FPGA 재연결")
         button.clicked.connect(self._connect_hardware)
         left_layout.insertWidget(1, button)
+        fixed = QPushButton("고정 주파수 구동 · I/Q")
+        fixed.clicked.connect(self._open_fixed_drive)
+        left_layout.insertWidget(2, fixed)
+
+    def _open_fixed_drive(self):
+        if self.fpga is None or not self.fpga.connected:
+            QMessageBox.warning(self, "고정 주파수 구동", "먼저 FPGA를 연결하세요.")
+            return
+        workers = (self.sweep_worker, self.plotter_worker, self.fpga_error_worker,
+                   self.fpga_delay_worker, self.fpga_response_worker)
+        if (self._auto_busy() or self._start_pll_after_delay or self.pll_enable_btn.isChecked()
+                or self.baseline_active or self.pingpong_active or self._pressure_feedback_busy()
+                or self.fpga.receiver is not None
+                or any(worker and worker.isRunning() for worker in workers)
+                or (self.fpga.last_parameters and self.fpga.last_parameters.mode.run)):
+            QMessageBox.warning(self, "고정 주파수 구동",
+                                "PLL, Sweep, Plotter 및 공압 자동 제어를 정지한 뒤 시작하세요.")
+            return
+        dialog = FixedDriveDialog(self, self.fpga, self.pll_center_spin.value(),
+                                  self.drive_v_spin.value(), self.drive_output_combo.currentText())
+        dialog.exec_()
+        dialog.deleteLater()
+
 
     def _build_drive_group(self):
         group = super()._build_drive_group()
