@@ -76,6 +76,8 @@ PowerShell에서 저장된 CSV를 바로 열 수 있습니다.
 
 HF2LI 장치 검색과 별개로 NI-DAQ의 기본 별칭은 `Dev1`이며, `resonance_gui.py`의 `AUTO_DETECT_DAQ`는 기본적으로 `False`입니다. 다른 PC에서는 NI-MAX의 별칭과 채널 배선을 확인하세요. HF2LI 구동 출력 상한은 코드에서 10 Vpk, 공압 제어 출력은 0–10 V로 제한되며, 실제 사용값은 연결된 장비의 허용 범위에 맞춰 설정해야 합니다.
 
+FPGA 메인 GUI에서 **1. 구동 피에조 → Drive Output**으로 NCO 출력 채널을 선택합니다. 기본값은 `DAC_A`이며 마지막 선택을 저장합니다. `DAC_B`로 변경하면 다음 스윕, 보정 또는 PLL 시작부터 적용됩니다. 실행 중인 PLL은 재시작하세요. ADC 입력과 SMR 채널은 그대로 유지됩니다.
+
 FPGA 기본 네트워크 설정은 `fpga_transport.py`의 `NetworkProfile`에 정의되어 있습니다.
 
 | 항목 | 기본값 |

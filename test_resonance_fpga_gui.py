@@ -52,7 +52,8 @@ class FakeFPGA(FPGAController):
     def stop_stream(self):
         self.stream_stops += 1
 
-    def apply_verified_sweep_preset(self, minimum_hz, maximum_hz, drive_fraction):
+    def apply_verified_sweep_preset(self, minimum_hz, maximum_hz, drive_fraction, *, drive_output):
+        self.sweep_output = drive_output
         self.running = False
         self.frequency = minimum_hz
         self.error_mode = False
@@ -235,12 +236,20 @@ class SameLayoutFPGATests(unittest.TestCase):
             window.f_stop_spin.setValue(119000)
             window.n_points_spin.setValue(10)
             window.sweep_samples_spin.setValue(64)
+            self.assertEqual(window._fpga_parameters().mode.drive_output, "DAC_A")
+            window.drive_output_combo.setCurrentText("DAC_B")
+            window._save_last_settings()
+            window.drive_output_combo.setCurrentText("DAC_A")
+            window._restore_last_settings()
+            mode = window._fpga_parameters().mode
+            self.assertEqual((mode.dac_a_output, mode.dac_b_output), (0, 1))
             window.run_sweep()
             deadline = time.monotonic() + 10
             while window.sweep_worker.isRunning() and time.monotonic() < deadline:
                 self.app.processEvents()
                 time.sleep(0.01)
             self.app.processEvents()
+            self.assertEqual(fake.sweep_output, "DAC_B")
             self.assertEqual(len(window.sweep_metadata["freqs"]), 10)
             with tempfile.TemporaryDirectory() as directory:
                 sweep_path = Path(directory) / "sweep.csv"
@@ -265,6 +274,13 @@ class SameLayoutFPGATests(unittest.TestCase):
                               lambda _parent, title, message: dialogs.append((title, message))):
                 window.pll_enable_btn.setChecked(True)
             self.assertEqual(dialogs, [])
+            self.assertEqual(fake.last_parameters.mode.drive_output, "DAC_B")
+            self.assertEqual(window.measurement_metadata["FPGA_drive_output"], "DAC_B")
+            with patch.object(fake, "write_named") as writes:
+                window.drive_output_combo.setCurrentText("DAC_A")
+                writes.assert_not_called()
+            self.assertIn("DAC_B", window.pll_locked_label.text())
+            self.assertIn("PLL 재시작 필요", window.pll_locked_label.text())
             self.assertFalse(fake.last_parameters.mode.run_nco_at_fixed_frequency)
             self.assertTrue(fake.last_parameters.mode.enable_agc)
             self.assertEqual(fake.last_parameters.pll_delay_turns, 0.125)

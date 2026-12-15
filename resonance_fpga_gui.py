@@ -24,7 +24,7 @@ from fpga_backend import FPGAController
 from fpga_delay_calibration import (positive_error_zero, refine_positive_error_zero,
                                     fine_zero_diagnostics, DelayCalibrationError)
 from fpga_pll_response import analyze_fpga_step_response, save_step_response, step_response_assessment
-from fpga_registers import (ModeFields, PLLUserParameters, pll_update_rate_hz,
+from fpga_registers import (DRIVE_OUTPUTS, ModeFields, PLLUserParameters, pll_update_rate_hz,
                             user_parameters_to_registers)
 from fpga_resonance_gui import SweepWorker as FPGASweepWorker
 from fpga_transport import NetworkProfile
@@ -450,6 +450,7 @@ class FPGADelayCalibrationWorker(QThread):
                       "fine_error_span_counts": fine_span,
                       "fine_attempts":len(fine_attempts),
                       "zero_validation_method": method,
+                      "drive_output": self.parameters.mode.drive_output,
                       "drive_fraction": self.parameters.drive_amplitude_fraction,
                       "center_hz": self.parameters.frequency_hz}
         except Exception as exc:
@@ -610,6 +611,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         self.pll_target_bw_spin.valueChanged.connect(self._update_fpga_pll_status)
         self.fpga_agc_check.toggled.connect(self._update_fpga_pll_status)
         self.fpga_pi_scale_spin.valueChanged.connect(self._update_fpga_pll_status)
+        self.drive_output_combo.currentIndexChanged.connect(self._update_fpga_pll_status)
         self._add_reconnect_button()
         install_language_selector(self,hf_module.STATE_DIR/"fpga"/"language.json")
 
@@ -622,13 +624,14 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         agc = "켬" if parameters.mode.enable_agc else "끔"
         pending = (abs(self.pll_target_bw_spin.value() - parameters.loop_bandwidth_hz) > 1e-6
                    or abs(self.fpga_pi_scale_spin.value() - parameters.pi_gain_scale) > 1e-6
+                   or self.drive_output_combo.currentText() != parameters.mode.drive_output
                    or self.fpga_agc_check.isChecked() != parameters.mode.enable_agc)
         suffix = " · 변경 적용은 PLL 재시작 필요" if pending else ""
         if self._zero_tracking_evidence is not None:
             suffix = " · 영점 기준 기록 · 최대점 미검증" + suffix
         self.pll_locked_label.setText(
             f"FPGA PLL 실행 · 적용 BW {parameters.loop_bandwidth_hz:g} Hz / AGC {agc}"
-            f" · PI ×{parameters.pi_gain_scale:g} · lock bit 미제공{suffix}")
+            f" · PI ×{parameters.pi_gain_scale:g} · {parameters.mode.drive_output} · lock bit 미제공{suffix}")
 
     @contextmanager
     def _fpga_state_dir(self):
@@ -644,7 +647,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         widgets.update(self._auto_settings_widgets())
         widgets.update(self._validation_settings_widgets())
         widgets.update({name: getattr(self, name) for name in (
-            "fpga_pll_delay_spin", "fpga_cic_rate_spin",
+            "drive_output_combo", "fpga_pll_delay_spin", "fpga_cic_rate_spin",
             "fpga_cic_shift_spin", "fpga_agc_check", "fpga_pi_scale_spin",
             "fpga_auto_delay_check", "fpga_step_size_spin",
             "fpga_peak_auto_check", "fpga_peak_width_spin")})
@@ -677,7 +680,15 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         group.setTitle("1. 구동 피에조 (FPGA NCO)")
         layout = group.layout()
         layout.itemAtPosition(1, 0).widget().setText("Drive (0..1 full scale):")
-        self.range_combo.setEnabled(False)
+        self.range_combo.hide()
+        layout.removeWidget(self.range_combo)
+        output_label = layout.itemAtPosition(0, 0).widget()
+        output_label.setText("Drive Output")
+        output_label.setToolTip("")
+        self.drive_output_combo = QComboBox()
+        self.drive_output_combo.addItems(DRIVE_OUTPUTS)
+        self.drive_output_combo.setToolTip("다음 측정 시작 시 적용됩니다. 실행 중인 PLL은 재시작하세요.")
+        layout.addWidget(self.drive_output_combo, 0, 1)
         self.drive_v_spin.setRange(0, 1)
         self.drive_v_spin.setDecimals(4)
         self.drive_v_spin.setSingleStep(0.001)
@@ -928,9 +939,10 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             drive_amplitude_fraction=self.drive_v_spin.value(),
             pi_gain_scale=self.fpga_pi_scale_spin.value(),
             feedback_gain=0.1,
-            mode=ModeFields(enable_agc=self.fpga_agc_check.isChecked(),
+            mode=ModeFields.for_drive(self.drive_output_combo.currentText(),
+                            enable_agc=self.fpga_agc_check.isChecked(),
                             send_data_to_pc=True,
-                            run_nco_at_fixed_frequency=fixed, dac_a_output=1))
+                            run_nco_at_fixed_frequency=fixed))
 
     def apply_peak(self, row, show_msg=True):
         """Transfer a quality-accepted sweep fit to the FPGA PLL advisor."""
@@ -1099,6 +1111,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             return
         if (abs(self.pll_target_bw_spin.value()-parameters.loop_bandwidth_hz)>1e-6 or
                 abs(self.fpga_pi_scale_spin.value()-parameters.pi_gain_scale)>1e-6 or
+                self.drive_output_combo.currentText()!=parameters.mode.drive_output or
                 self.fpga_agc_check.isChecked()!=parameters.mode.enable_agc):
             QMessageBox.warning(self, "폐루프 응답", "설정이 실행 중인 PLL과 다릅니다. PLL 재시작 후 측정하세요.")
             return
@@ -1163,6 +1176,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
                 "resonator_q": parameters.resonator_q if parameters else self.pll_q_spin.value(),
                 "cic_rate": parameters.cic_rate if parameters else self.fpga_cic_rate_spin.value(),
                 "cic_bit_shift": parameters.cic_bit_shift if parameters else self.fpga_cic_shift_spin.value(),
+                "drive_output": parameters.mode.drive_output if parameters else None,
                 "drive_fraction": parameters.drive_amplitude_fraction if parameters else self.drive_v_spin.value(),
                 "agc_enabled": parameters.mode.enable_agc if parameters else self.fpga_agc_check.isChecked(),
                 "pi_gain_scale": parameters.pi_gain_scale if parameters else self.fpga_pi_scale_spin.value(),
@@ -1576,6 +1590,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             abs(peak["delay_turns"]-parameters.pll_delay_turns)<1e-6 and
             peak_context.get("center_hz")==parameters.frequency_hz and
             peak_context.get("cic_rate")==parameters.cic_rate and
+            peak_context.get("drive_output", "DAC_A")==parameters.mode.drive_output and
             peak_context.get("drive_fraction")==parameters.drive_amplitude_fraction and
             peak_context.get("pi_gain_scale", 1.)==parameters.pi_gain_scale and
             peak_context.get("agc")==parameters.mode.enable_agc)
@@ -1590,6 +1605,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             response_context.get("cic_rate") == parameters.cic_rate and
             response_context.get("cic_bit_shift") == parameters.cic_bit_shift and
             response_context.get("pi_gain_scale", 1.) == parameters.pi_gain_scale and
+            response_context.get("drive_output", "DAC_A") == parameters.mode.drive_output and
             response_context.get("drive_fraction") == parameters.drive_amplitude_fraction and
             response_context.get("resonator_q") == parameters.resonator_q and
             response_context.get("agc_enabled") == parameters.mode.enable_agc)
@@ -1614,6 +1630,8 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             "FPGA_PLL_target_bandwidth_UI_Hz": self.pll_target_bw_spin.value(),
             "PLL_target_phase_deg": np.nan,
             "Excitation_amplitude_Vpk": np.nan,
+            "FPGA_drive_output": parameters.mode.drive_output if parameters else None,
+            "FPGA_drive_output_UI": self.drive_output_combo.currentText(),
             "FPGA_drive_fraction_full_scale": self.drive_v_spin.value(),
             "FPGA_PLL_delay_turns": self.fpga_pll_delay_spin.value(),
             "FPGA_CIC_rate": self.fpga_cic_rate_spin.value(),
@@ -1633,7 +1651,8 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             "FPGA_PLL_validation_settings": peak.get("validation_settings") if peak_current else None,
             "FPGA_PLL_configured_validation_settings": self._validation_settings(validate=False).to_dict(),
             "FPGA_PLL_delay_auto_calibrated": bool(
-                self._last_delay_calibration and
+                self._last_delay_calibration and parameters and
+                self._last_delay_calibration.get("drive_output", "DAC_A") == parameters.mode.drive_output and
                 abs(self._last_delay_calibration["center_hz"] - self.pll_center_spin.value()) < 0.1 and
                 abs(self._last_delay_calibration["drive_fraction"] - self.drive_v_spin.value()) < 1e-5 and
                 abs(self._last_delay_calibration["delay_turns"] - self.fpga_pll_delay_spin.value()) < 1e-5),
