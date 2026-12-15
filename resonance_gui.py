@@ -92,6 +92,7 @@ from pressure_feedback import PressureFault
 from pressure_feedback_gui import PressureFeedbackMixin
 from pingpong_balance import ReversalDelayBalance, TransitBalance
 from camera_link_gui import CameraLinkMixin
+from valve_gui import ValvePanel
 from fpga_i18n import FileDialog as QFileDialog,source_widget_text,source_combo_text,source_combo_item
 
 try:
@@ -1086,6 +1087,10 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         left.addWidget(CollapsibleSection(section.title(), section, expanded=False))
         section = self._build_daq_group()
         left.addWidget(CollapsibleSection(section.title(), section, expanded=False))
+        self.valves = ValvePanel()
+        valve_section = CollapsibleSection(self.valves.title(), self.valves, expanded=False)
+        self.valves.off_failed.connect(lambda: valve_section.toggle.setChecked(True))
+        left.addWidget(valve_section)
         section = self._build_pingpong_group()
         left.addWidget(CollapsibleSection(section.title(), section, expanded=False))
         fold_child_groups(left_widget)
@@ -4992,6 +4997,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
 
     # --- emergency stop ---
     def emergency_stop(self):
+        self.valves.disconnect_board()
         self._stop_pressure_feedback(zero=True, reason="긴급 정지")
         response = getattr(self, "hf2_response_worker", None)
         if response and response.isRunning():
@@ -5034,6 +5040,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
 
     # --- cleanup ---
     def closeEvent(self, event):
+        self.valves.disconnect_board()
         if not self._stop_pressure_feedback(zero=True, reason="프로그램 종료") and self._pressure_feedback_busy():
             event.ignore()
             return
@@ -5063,6 +5070,9 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             self.emergency_stop()
         except Exception:
             pass
+        if not self.valves.shutdown():
+            event.ignore()
+            return
         if self.plotter_spool is not None:
             self.plotter_spool.discard()
             self.plotter_spool = None

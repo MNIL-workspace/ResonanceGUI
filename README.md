@@ -90,6 +90,22 @@ FPGA 기본 네트워크 설정은 `fpga_transport.py`의 `NetworkProfile`에 �
 
 PC 네트워크 인터페이스 및 방화벽 설정을 측정 환경과 맞추세요. FPGA TCP 서버는 단일 클라이언트를 사용하므로 다른 제어 프로그램의 연결을 종료한 뒤 접속합니다.
 
+### 솔레노이드 밸브 2·3 (선택)
+
+FPGA 및 HF2LI 메인 창 왼쪽의 **솔레노이드 밸브 2·3 (선택)**에서 수동 펄스를 보낼 수 있습니다. 밸브를 쓰지 않을 때는 설정할 필요가 없습니다. 시작할 때 포트를 검색하거나 열지 않으며, 마지막 연결과 펄스 허용 상태를 복원하지 않습니다. 이 패널은 PyQt5의 QtSerialPort를 사용하고 NI-DAQ이나 압력 조절기에 명령을 보내지 않습니다. 스윕이나 Ping-Pong이 밸브를 자동 구동하지 않습니다.
+
+1. 첫 확인은 **부하 전원과 공압을 차단하고 잔압을 제거한 뒤 코일을 분리**한 상태에서 합니다. 포트를 열면 Arduino가 재시작될 수 있습니다. 코일과 드라이버 정격은 확인되지 않았으므로 24 V로 가정하지 마세요.
+2. 시리얼 모니터와 Valve.html 등 같은 포트를 사용하는 프로그램을 닫습니다. **포트 검색 → 해당 COM 포트 선택 → 밸브 연결**을 누릅니다. 프로그램은 115200 baud, 8N1, LF로 통신합니다. `flow_firm`의 주기적 P 데이터 또는 `ValveOnly`의 VLV1을 식별한 뒤 두 출력에 OFF를 보내고 응답을 기다립니다.
+3. 보드 표기 **VALVE2 → CH3 / D10**, **VALVE3 → CH4 / D11**을 가정합니다. 실제 커넥터 순서와 구동 극성을 확인하세요. OFF 응답은 펌웨어 상태이며 실제 코일 전류와 밸브의 개폐 상태는 확인할 수 없습니다.
+4. **배선·정격 확인 후 펄스 허용**을 체크하고 원하는 밸브 버튼을 한 번 누릅니다. 한 번에 하나만 동작합니다. **2·3 OFF**는 두 채널에 OFF를 요청하고 펄스 허용을 해제합니다. 연결 해제, 긴급 정지 및 종료 시에도 두 채널의 OFF를 시도합니다.
+
+| 펌웨어 | 펄스 명령 | 정지 방식 |
+|---|---|---|
+| 기존 `flow_firm` | `S31` / `S41` | PC가 약 200 ms 후 `S30`과 `S40`을 보냅니다. 실제 통전 시간은 통신·보드 갱신 주기에 따라 달라집니다. |
+| `ValveOnly` | `P3 200` / `P4 200` 등 | 20~5000 ms 범위에서 보드가 자동 정지합니다. |
+
+**기존 펌웨어는 USB 단절이나 PC 중단 시 계속 통전될 수 있습니다.** 별도 전원 차단 수단을 준비하고, OFF 미확인 시 외부 전원을 차단하여 확인하세요. 재연결은 수동입니다.
+
 ### 데이터와 저장 위치
 
 - Plotter CSV에는 `Time_s`, `Frequency_Hz`와 진폭·위상·PLL·압력 등의 열이 포함됩니다. 일부 열은 측정 장치에 따라 값이 없을 수 있습니다. 파일 앞부분에는 메타데이터 행이 들어갈 수 있습니다.
@@ -200,6 +216,15 @@ Default FPGA networking is defined by `NetworkProfile` in `fpga_transport.py`:
 | UDP port | `5007` |
 
 Match the PC network interface and firewall settings to the measurement setup. The FPGA TCP server accepts one client, so disconnect other control software before connecting.
+
+### Optional solenoid valves 2 and 3
+
+In either main GUI, open **Solenoid valves 2 & 3 (optional)**. No port is scanned or opened at startup. Neither connection nor arming is restored. This manual panel uses PyQt5 QtSerialPort, independently of NI-DAQ, pressure control and Ping-Pong.
+
+- First disconnect load power and air, vent residual pressure and disconnect the coils. Opening USB may reset the Arduino. Verify wiring, polarity and supply ratings before energizing. Do not assume 24 V.
+- Close other serial clients. Select **Scan ports → board port → Connect valves**. The worker listens at 115200 baud, 8N1, LF for periodic `flow_firm` P frames or `ValveOnly` VLV1 frames. Both OFF replies are required before arming.
+- Verify the assumed connector mapping **VALVE2 → CH3 / D10**, **VALVE3 → CH4 / D11**. Replies indicate firmware state only. Arm, then press one valve button for a pulse. **2·3 OFF** stops and disarms both outputs. Disconnect, emergency stop and exit also request OFF.
+- With `ValveOnly`, the board times 20–5000 ms pulses. With `flow_firm`, the PC sends OFF after approximately 200 ms. **USB or PC failure can leave the legacy coil energized.** Keep an independent power cutoff available and disconnect external power if OFF is unconfirmed.
 
 ### Data and storage
 

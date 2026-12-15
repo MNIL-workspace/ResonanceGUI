@@ -286,7 +286,7 @@ class AutoSweepMixin:
         if locked:
             self._auto_locked_widgets = []
             for widget in self.findChildren(QWidget):
-                if widget.property('fpgaLanguageSelector'): continue
+                if widget.property('fpgaLanguageSelector') or self.valves.isAncestorOf(widget): continue
                 if not isinstance(widget, (QPushButton, QAbstractSpinBox, QComboBox, QCheckBox, QLineEdit)):
                     continue
                 if widget in (self.auto_stop_btn, self.stop_sweep_btn, self.auto_view, self.auto_fine_zoom_btn):

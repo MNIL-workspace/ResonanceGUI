@@ -1748,6 +1748,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
             super().start_pingpong()
 
     def emergency_stop(self):
+        self.valves.disconnect_board()
         self._stop_pressure_feedback(zero=True, reason="긴급 정지")
         self._stop_peak_refinement()
         daq_was_active = self.pingpong_active or any(
@@ -1788,6 +1789,7 @@ class FPGAMainWindow(PLLNoiseSweepMixin, ParameterSweepMixin, RefinementMixin, M
         self.status_label.setText(source_widget_text(self.status_label) + " [긴급 정지 실행됨]")
 
     def closeEvent(self, event):
+        self.valves.disconnect_board()
         if self._noise_busy():
             self.stop_pll_noise_sweep()
             event.ignore()

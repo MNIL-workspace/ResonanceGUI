@@ -2,6 +2,23 @@
 
 # Long entries take precedence over shorter status fragments.
 TRANSLATIONS = {
+    "솔레노이드 밸브 2·3 (선택)": "Solenoid valves 2 & 3 (optional)",
+    "포트 검색": "Scan ports",
+    "밸브 연결": "Connect valves",
+    "연결 해제": "Disconnect",
+    "미사용 · 자동 연결 안 함": "Unused · No automatic connection",
+    "배선·정격 확인 후 펄스 허용": "Wiring & ratings checked · Arm",
+    "USB 포트 검색 실패 · ": "USB port scan failed · ",
+    "포트 선택 · 연결 시 Arduino가 재시작될 수 있습니다.": "Choose the port. Connecting may reset the Arduino.",
+    "사용 가능한 포트 없음": "No ports available",
+    "보드 확인 중 · 115200 baud": "Identifying board · 115200 baud",
+    "flow_firm · OFF 응답 · PC가 200 ms 후 정지합니다. USB 단절 시 통전이 지속될 수 있습니다.": "flow_firm · OFF acknowledged · PC stops after 200 ms. USB loss can leave the coil powered.",
+    "ValveOnly · OFF 응답 · 보드 자동 정지": "ValveOnly · OFF acknowledged · Board timer",
+    "OFF 응답 대기": "Waiting for OFF acknowledgement",
+    "밸브 연결 해제 중…": "Disconnecting valves…",
+    "OFF 미확인 · 외부 전원을 차단하고 확인하세요. ": "OFF unconfirmed · Disconnect external power and check. ",
+    "밸브 연결 실패 · ": "Valve connection failed · ",
+    "밸브 연결 해제됨": "Valves disconnected",
     "FPGA PI 이득 배율:": "FPGA PI gain multiplier:",
     "P·I 레지스터 이득에 곱합니다. 1은 기존 공식입니다. 변경 후 PLL 재시작 및 응답 재측정이 필요합니다.": "Multiplies the P/I register gains. 1 uses the legacy formula. Restart PLL and remeasure the response after changes.",
     "Target BW는 이득 설계값입니다. 실측 응답과 다를 수 있습니다. PI 배율은 한 번에 1.5배 이내로 조정하고 잡음·응답을 다시 확인하세요. delay step 응답은 실제 공진 주파수 변화 응답과 구분합니다.": "Target BW is a gain design value and can differ from the measured response. Change the PI multiplier by no more than a factor of 1.5 per trial, then recheck noise and response. Delay-step response differs from resonance-frequency disturbance response.",

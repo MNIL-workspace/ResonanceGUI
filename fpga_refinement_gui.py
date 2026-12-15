@@ -183,6 +183,9 @@ class RefinementMixin:
                 f"nonlinearity={check['reference_nonlinearity_counts']:.2f} counts")
 
 
+    def _pll_control_buttons(self):
+        return [b for b in self.findChildren(QPushButton) if not self.valves.isAncestorOf(b)]
+
     def _auto_busy(self):
         worker = getattr(self,"fpga_peak_worker",None)
         initial=getattr(self,"fpga_initial_worker",None)
@@ -221,7 +224,7 @@ class RefinementMixin:
         worker.failed.connect(self._tracking_check_failed)
         worker.finished.connect(self._tracking_check_finished)
         self.fpga_tracking_check_worker = worker
-        widgets = set(self._settings_widgets().values()) | set(self.findChildren(QPushButton))
+        widgets = set(self._settings_widgets().values()) | set(self._pll_control_buttons())
         self._tracking_check_locked = [(w,w.isEnabled()) for w in widgets
             if w is not self.pll_enable_btn and w.objectName() != "emergency_stop"]
         for widget,_ in self._tracking_check_locked:
@@ -337,7 +340,7 @@ class RefinementMixin:
         worker=InitialResonanceWorker(self.fpga,p,low=low,high=high,reference=reference)
         self.fpga_initial_worker=worker
         self._initial_locked=[]
-        for widget in list(self._settings_widgets().values())+self.findChildren(QPushButton):
+        for widget in list(self._settings_widgets().values())+self._pll_control_buttons():
             if widget is self.pll_enable_btn or widget.objectName()=="emergency_stop": continue
             self._initial_locked.append((widget,widget.isEnabled()))
         for widget,_ in self._initial_locked: widget.setEnabled(False)
@@ -434,7 +437,7 @@ class RefinementMixin:
         worker.diagnostic.connect(self._show_validation_diagnostic)
         self.fpga_peak_worker=worker
         self._peak_locked=[]
-        for widget in list(self._settings_widgets().values())+self.findChildren(QPushButton):
+        for widget in list(self._settings_widgets().values())+self._pll_control_buttons():
             if widget is self.pll_enable_btn or widget.objectName()=="emergency_stop":
                 continue
             self._peak_locked.append((widget,widget.isEnabled()))
