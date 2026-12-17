@@ -488,6 +488,7 @@ TRANSLATIONS = {
     "Session bundle 저장 폴더 선택": "Select session bundle folder", "Allan 저장 오류": "Allan export error",
     "Allan 저장": "Save Allan data", "통합시험 저장 오류": "Integration report save error",
     "임시 기록 파일에 쓸 수 없습니다: ": "Cannot write temporary recording file: ",
+    "기록을 멈췄습니다. 그때까지 기록된 데이터는 '전체 세션 저장'으로 여유 공간이 있는 다른 위치에 저장할 수 있습니다. 저장하기 전에는 임시 파일을 지우지 않습니다.": "Recording stopped. Data recorded so far can still be saved with Save complete session to another location with free space. The temporary file is kept until it is saved.",
     "Plotter 임시 기록 파일이 없습니다.": "No temporary Plotter recording file.",
     "연결할 sweep/peak CSV 선택 (선택 사항)": "Select associated sweep / peak CSV (optional)",
     "Calibration blank 오류": "Calibration blank error", "Evaluation blank 오류": "Evaluation blank error",

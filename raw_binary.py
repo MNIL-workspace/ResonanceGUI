@@ -22,6 +22,7 @@ so code that reads metadata from either format sees the same strings.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -264,7 +265,10 @@ def read_header(path):
             handle.seek(offset + data_bytes)
             header["recovered"] = False
             try:
-                metadata.update(json.loads(handle.read().decode("utf-8") or "{}"))
+                trailer = handle.read()
+                if not trailer:  # stopped right after the boundary was written
+                    raise ValueError("empty metadata trailer")
+                metadata.update(json.loads(trailer.decode("utf-8")))
             except (UnicodeDecodeError, ValueError):
                 # Interrupted while writing metadata: the records are intact.
                 header["recovered"] = True
@@ -428,11 +432,24 @@ def move_file(source, target):
     try:
         os.replace(source, target)
     except OSError:
-        try:
-            shutil.copyfile(source, target)
-        except BaseException:
-            target.unlink(missing_ok=True)  # never leave a partial copy
-            raise
+        # Other drive: copy beside the target, then swap it in, so a failed
+        # copy (e.g. disk full) leaves any existing target untouched.
+        with replacing(target) as partial:
+            shutil.copyfile(source, partial)
         source.unlink()
     return target
+
+
+@contextlib.contextmanager
+def replacing(target):
+    """Yield a side path in the target's folder; it replaces ``target`` on success."""
+    target = Path(target)
+    partial = target.with_name(target.name + ".partial")
+    partial.unlink(missing_ok=True)
+    try:
+        yield partial
+        os.replace(partial, target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
 

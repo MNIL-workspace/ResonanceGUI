@@ -213,6 +213,79 @@ class SessionStorageTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
             self.assertEqual(sorted(p.name for p in Path(directory).glob("*.partial")), [])
 
+    def test_failed_copy_to_other_drive_keeps_existing_target(self):
+        from unittest.mock import patch
+        import os, shutil
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(30)])
+            target = Path(directory) / "raw.rgraw"
+            spool.export(target, {"SessionID": "snapshot"}, final=False)
+            before = target.read_bytes()
+            spool.append([raw_row(i) for i in range(30, 40)])
+            with patch.object(os, "replace", side_effect=[OSError("cross-device")]), \
+                    patch.object(shutil, "copyfile", side_effect=OSError("No space left on device")):
+                with self.assertRaises(OSError):
+                    spool.export(target, {"SessionID": "final"}, final=True)
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(list(Path(directory).glob("*.partial")), [])
+            spool.export(target, {"SessionID": "final"}, final=True)
+            spool.discard()
+            metadata, _, frame = raw_binary.read_frame(target)
+            self.assertEqual((metadata["SessionID"], len(frame)), ("final", 40))
+
+    def test_rows_before_a_write_error_can_still_be_saved(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(30)])
+            spool.sync()
+            with patch.object(spool.writer, "append_rows", side_effect=OSError("No space left on device")):
+                spool.append([raw_row(i) for i in range(30, 40)])
+                spool._queue.join()
+            self.assertIsNotNone(spool.write_error)
+            with self.assertRaises(OSError):
+                spool.append([raw_row(40)])
+            spool_path = spool.path
+            spool.discard()  # not saved yet: the spool must survive
+            self.assertTrue(spool_path.exists())
+
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(30)])
+            spool.sync()
+            with patch.object(spool.writer, "append_rows", side_effect=OSError("No space left on device")):
+                spool.append([raw_row(i) for i in range(30, 40)])
+                spool._queue.join()
+            other = Path(directory) / "other"
+            other.mkdir()
+            for target in (other / "saved.rgraw", other / "saved.csv"):
+                spool.export(target, {"SessionID": "s"}, final=True)
+                metadata, _, frame = raw_binary.read_frame(target) if target.suffix == ".rgraw" \
+                    else (None, None, pd.read_csv(target, comment="#"))
+                self.assertEqual(len(frame), 30)
+            metadata, _, _ = raw_binary.read_frame(other / "saved.rgraw")
+            self.assertIn("No space", metadata["Recording_write_error"])
+            self.assertEqual(metadata["Rows_saved_before_write_error"], "30")
+            spool_path = spool.path
+            spool.discard()  # saved now: the spool can go
+            self.assertFalse(spool_path.exists())
+
+    def test_empty_metadata_trailer_is_reported_as_recovered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(10)])
+            output = Path(directory) / "raw.rgraw"
+            spool.export(output, {}, final=True)
+            spool.discard()
+            header, metadata, rows = raw_binary.read_header(output)
+            self.assertEqual((header["recovered"], metadata, rows), (False, {}, 10))
+            with output.open("r+b") as handle:
+                handle.truncate(header["data_offset"] + header["finalized_data_bytes"])
+            header, metadata, rows = raw_binary.read_header(output)
+            self.assertTrue(header["recovered"])
+            self.assertEqual(metadata["Metadata_trailer_incomplete"], "True")
+            self.assertEqual(rows, 10)
+
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "last_settings.json"

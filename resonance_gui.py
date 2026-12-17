@@ -3987,7 +3987,10 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             try:
                 self.plotter_spool.append(rows)
             except OSError as exc:
-                self.on_plotter_failed(f"임시 기록 파일에 쓸 수 없습니다: {exc}")
+                self.on_plotter_failed(
+                    f"임시 기록 파일에 쓸 수 없습니다: {exc}\n\n"
+                    "기록을 멈췄습니다. 그때까지 기록된 데이터는 '전체 세션 저장'으로 "
+                    "여유 공간이 있는 다른 위치에 저장할 수 있습니다. 저장하기 전에는 임시 파일을 지우지 않습니다.")
                 return
         batch_times = np.fromiter((sample[0] for sample in batch), dtype=float)
         if self._last_raw_t is not None:
