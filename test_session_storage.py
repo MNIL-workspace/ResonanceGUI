@@ -265,7 +265,9 @@ class SessionStorageTests(unittest.TestCase):
                 self.assertEqual(len(frame), 30)
             metadata, _, _ = raw_binary.read_frame(other / "saved.rgraw")
             self.assertIn("No space", metadata["Recording_write_error"])
-            self.assertEqual(metadata["Rows_saved_before_write_error"], "30")
+            self.assertEqual(metadata["Logged_row_count"], "30")
+            self.assertEqual(metadata["Rows_not_recorded"], "10")
+            self.assertEqual((spool.rows, spool.last_saved_rows), (30, 30))
             spool_path = spool.path
             spool.discard()  # saved now: the spool can go
             self.assertFalse(spool_path.exists())
@@ -278,13 +280,79 @@ class SessionStorageTests(unittest.TestCase):
             spool.export(output, {}, final=True)
             spool.discard()
             header, metadata, rows = raw_binary.read_header(output)
-            self.assertEqual((header["recovered"], metadata, rows), (False, {}, 10))
+            self.assertEqual((header["recovered"], metadata, rows), (False, {"Logged_row_count": "10"}, 10))
             with output.open("r+b") as handle:
                 handle.truncate(header["data_offset"] + header["finalized_data_bytes"])
             header, metadata, rows = raw_binary.read_header(output)
             self.assertTrue(header["recovered"])
             self.assertEqual(metadata["Metadata_trailer_incomplete"], "True")
             self.assertEqual(rows, 10)
+
+    def test_saved_row_count_comes_from_the_file(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(30)])
+            spool.sync()
+            with patch.object(spool.writer, "append_rows", side_effect=OSError("No space left on device")):
+                spool.append([raw_row(i) for i in range(30, 40)])
+                spool._queue.join()
+            self.assertEqual((spool.accepted, spool.rows), (40, 30))
+            target = Path(directory) / "saved.rgraw"
+            # The GUI's own count (40) must not survive into the saved file.
+            spool.export(target, {"SessionID": "s", "Logged_row_count": 40}, final=True)
+            metadata, _, frame = raw_binary.read_frame(target)
+            self.assertEqual((len(frame), metadata["Logged_row_count"], spool.last_saved_rows),
+                             (30, "30", 30))
+            spool.discard()
+
+    def test_metadata_failure_on_full_spool_drive_still_saves_elsewhere(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(25)])
+            spool_path = spool.path
+            other = Path(directory) / "other"
+            other.mkdir()
+            full = OSError("No space left on device")
+            with patch.object(spool.writer, "finalize", side_effect=full), \
+                    patch.object(raw_binary, "finalize_copy", side_effect=full):
+                with self.assertRaises(OSError):
+                    spool.export(other / "a.rgraw", {"SessionID": "s"}, final=True)
+            self.assertEqual(list(other.iterdir()), [])
+            with patch.object(spool.writer, "finalize", side_effect=full):
+                spool.export(other / "b.rgraw", {"SessionID": "s"}, final=True)
+            metadata, _, frame = raw_binary.read_frame(other / "b.rgraw")
+            self.assertEqual((len(frame), metadata["SessionID"]), (25, "s"))
+            self.assertFalse(spool.persisted)
+            spool.discard()  # saved elsewhere: the spool can go
+            self.assertFalse(spool_path.exists())
+
+    def test_failed_save_keeps_spool_on_discard(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(5)])
+            with patch.object(raw_binary, "move_file", side_effect=OSError("No space left on device")):
+                with self.assertRaises(OSError):
+                    spool.export(Path(directory) / "a.rgraw", {}, final=True)
+            spool.discard()
+            self.assertTrue(spool.path.exists())
+
+    def test_conversion_leaves_unrelated_partial_files_alone(self):
+        import raw_convert
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            source = Path(directory) / "run.rgraw"
+            spool.export(source, {"SessionID": "s"}, final=True)
+            spool.discard()
+            other = Path(directory) / "run.csv.partial"
+            other.write_text("someone else's file", encoding="utf-8")
+            self.assertEqual(raw_convert.main([str(source)]), 0)
+            self.assertEqual(other.read_text(encoding="utf-8"), "someone else's file")
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()),
+                             ["run.csv", "run.csv.partial", "run.rgraw"])
 
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:

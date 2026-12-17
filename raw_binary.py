@@ -26,6 +26,7 @@ import contextlib
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -444,8 +445,10 @@ def move_file(source, target):
 def replacing(target):
     """Yield a side path in the target's folder; it replaces ``target`` on success."""
     target = Path(target)
-    partial = target.with_name(target.name + ".partial")
-    partial.unlink(missing_ok=True)
+    # A unique name: never touches another file or a concurrent conversion.
+    fd, name = tempfile.mkstemp(prefix=target.name + ".", suffix=".partial", dir=target.parent)
+    os.close(fd)
+    partial = Path(name)
     try:
         yield partial
         os.replace(partial, target)

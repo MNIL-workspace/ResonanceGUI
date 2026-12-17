@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import sys
 from pathlib import Path
 
@@ -72,7 +71,7 @@ def _schema(columns, first_chunk):
     return fields, (), None
 
 
-def csv_to_binary(source, target, *, chunk_rows=200_000):
+def csv_to_binary(source, target, *, chunk_rows=200_000, exclusive=True):
     metadata, columns, skip = _csv_layout(source)
     reader = pd.read_csv(source, skiprows=skip, header=None, names=columns, dtype=str,
                          keep_default_na=False, chunksize=chunk_rows, encoding="utf-8-sig")
@@ -83,7 +82,7 @@ def csv_to_binary(source, target, *, chunk_rows=200_000):
             if writer is None:
                 fields, derived, order = _schema(columns, chunk)
                 writer = raw_binary.RawBinaryWriter(target, fields, derived=derived,
-                                                    columns=order, exclusive=True)
+                                                    columns=order, exclusive=exclusive)
             arrays = {}
             for name, kind in writer.fields:
                 values = chunk[name]
@@ -96,7 +95,7 @@ def csv_to_binary(source, target, *, chunk_rows=200_000):
             rows += len(chunk)
         if writer is None:
             writer = raw_binary.RawBinaryWriter(target, [(name, "f8") for name in columns],
-                                                exclusive=True)
+                                                exclusive=exclusive)
         writer.finalize(metadata)
     finally:
         reader.close()
@@ -134,28 +133,25 @@ def main(argv=None):
         if target.exists() and not args.overwrite:
             print(f"skip (exists): {target}")
             continue
-        # Convert into a side file; the target is replaced only after success.
-        partial = target.with_name(target.name + ".partial")
         try:
-            partial.unlink(missing_ok=True)
-            if args.to_binary:
-                if raw_binary.is_raw_binary(source):
-                    raise ValueError("already a .rgraw file")
-                _, rows, bad = csv_to_binary(source, partial)
-                note = f", non-numeric cells stored as NaN: {bad}" if bad else ""
-                ratio = partial.stat().st_size / max(source.stat().st_size, 1)
-                message = f"{source} -> {target} ({rows:,} rows, {ratio:.0%} of CSV size{note})"
-            else:
-                if not raw_binary.is_raw_binary(source):
-                    raise ValueError("not a .rgraw file")
-                header, _, rows = raw_binary.read_header(source)
-                raw_binary.write_csv(source, partial)
-                note = " (recovered: recording was not saved normally)" if header["recovered"] else ""
-                message = f"{source} -> {target} ({rows:,} rows){note}"
-            os.replace(partial, target)
+            if args.to_binary and raw_binary.is_raw_binary(source):
+                raise ValueError("already a .rgraw file")
+            if not args.to_binary and not raw_binary.is_raw_binary(source):
+                raise ValueError("not a .rgraw file")
+            # Convert into a unique side file; the target is replaced only after success.
+            with raw_binary.replacing(target) as partial:
+                if args.to_binary:
+                    _, rows, bad = csv_to_binary(source, partial, exclusive=False)
+                    note = f", non-numeric cells stored as NaN: {bad}" if bad else ""
+                    ratio = partial.stat().st_size / max(source.stat().st_size, 1)
+                    message = f"{source} -> {target} ({rows:,} rows, {ratio:.0%} of CSV size{note})"
+                else:
+                    header, _, rows = raw_binary.read_header(source)
+                    raw_binary.write_csv(source, partial)
+                    note = " (recovered: recording was not saved normally)" if header["recovered"] else ""
+                    message = f"{source} -> {target} ({rows:,} rows){note}"
             print(message)
         except Exception as exc:
-            partial.unlink(missing_ok=True)
             failures += 1
             print(f"FAILED {source}: {exc}", file=sys.stderr)
     return 1 if failures else 0

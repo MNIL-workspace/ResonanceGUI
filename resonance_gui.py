@@ -4529,7 +4529,15 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             if not self.plotter_spool_dir_edit.text().strip():
                 # Next recording spools on the same drive, so saving is a rename.
                 self.plotter_spool_dir_edit.setText(os.path.dirname(os.path.abspath(path)))
-            QMessageBox.information(self, "저장 완료", f"저장됨: {path}\n({self.plotter_spool.rows} 포인트)")
+            saved = self.plotter_spool.last_saved_rows
+            missing = int(self.received_sample_count) - int(saved)
+            if missing > 0 or self.plotter_spool.write_error is not None:
+                QMessageBox.warning(
+                    self, "저장 완료 (누락 있음)",
+                    f"저장됨: {path}\n저장된 포인트 {saved:,} / 수신 {int(self.received_sample_count):,}\n"
+                    f"기록되지 않은 포인트: {max(missing, 0):,}")
+            else:
+                QMessageBox.information(self, "저장 완료", f"저장됨: {path}\n({saved:,} 포인트)")
         except Exception as e:
             QMessageBox.critical(self, "저장 오류", str(e))
 
@@ -4595,7 +4603,10 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             "enabled": bool(self.plotter_spool),
             "received_samples": self.received_sample_count,
             "temporary_file_rows": spooled,
+            "write_error": (str(self.plotter_spool.write_error)
+                            if self.plotter_spool is not None and self.plotter_spool.write_error else None),
             "pass": (self.received_sample_count == spooled
+                     and self.plotter_spool.write_error is None
                      if self.plotter_spool is not None else True),
         }
         result["analysis_window"] = (

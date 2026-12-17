@@ -59,15 +59,23 @@ class PlotterSpool:
         os.close(fd)
         self.path = Path(name)
         self.writer = raw_binary.RawBinaryWriter(self.path, RAW_FIELDS)
-        self.rows = 0
+        self.accepted = 0   # rows handed to append()
+        self.dropped = 0    # rows the writer could not store after an error
         self.first_t = None
         self.last_t = None
         self.persisted = False
-        self.saved_after_error = False
+        self.last_saved_rows = None
+        self._failures = 0  # write errors and failed saves so far
+        self._saved_after = 0  # value of _failures at the last successful save
         self._error = None
         self._queue = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="PlotterSpoolWriter", daemon=True)
         self._thread.start()
+
+    @property
+    def rows(self):
+        """Rows accepted and not lost to a write error."""
+        return self.accepted - self.dropped
 
     def _run(self):
         while True:
@@ -77,8 +85,12 @@ class PlotterSpool:
                     return
                 if self._error is None:
                     self.writer.append_rows(rows)
+                else:
+                    self.dropped += len(rows)
             except BaseException as exc:  # reported on the next append/export
+                self.dropped += len(rows)
                 self._error = exc
+                self._failures += 1
             finally:
                 self._queue.task_done()
 
@@ -91,41 +103,78 @@ class PlotterSpool:
             return
         self._raise_error()
         self._queue.put(list(rows))
-        self.rows += len(rows)
+        self.accepted += len(rows)
         if self.first_t is None:
             self.first_t = float(rows[0][1])
         self.last_t = float(rows[-1][1])
 
-    def sync(self):
-        """Wait until every appended row is on disk."""
+    def _drain(self):
         if self._thread.is_alive():
             self._queue.join()
+
+    def sync(self):
+        """Wait until every appended row is on disk."""
+        self._drain()
         self._raise_error()
 
+    @property
+    def write_error(self):
+        return self._error
+
     def export(self, path, metadata, final=False):
-        """Save every row with ``metadata``.
+        """Save every complete row on disk with ``metadata``; return the path.
 
         ``.csv`` targets get the legacy CSV layout.  Other targets get the
         binary file: renamed into place when ``final`` (recording stopped),
-        otherwise copied as a snapshot while recording continues.
+        otherwise copied as a snapshot while recording continues.  The saved
+        row count comes from the file itself (``last_saved_rows``) and is
+        written as ``Logged_row_count``; rows that never reached the disk are
+        reported as ``Rows_not_recorded``.
         """
         path = Path(path)
-        if self._thread.is_alive():
-            self._queue.join()
+        self._drain()
+        try:
+            self.last_saved_rows = self._export(path, dict(metadata), final)
+        except BaseException:
+            self._failures += 1
+            raise
+        self._saved_after = self._failures
+        return path
+
+    def _export(self, path, metadata, final):
+        _, _, on_disk = raw_binary.read_header(self.path)
+        metadata["Logged_row_count"] = on_disk
+        if on_disk != self.accepted:
+            metadata["Rows_not_recorded"] = self.accepted - on_disk
         if self._error is not None:
-            return self._export_after_error(path, metadata)
+            metadata["Recording_write_error"] = str(self._error)
+        same = path.exists() and path.resolve() == self.path.resolve()
+        if self._error is not None:
+            if same:
+                raise OSError("기록 오류가 난 임시 파일 자체에는 저장할 수 없습니다. 다른 위치를 고르세요.")
+            self._snapshot(path, metadata)
+            return on_disk
         if path.suffix.lower() == ".csv":
-            with raw_binary.replacing(path) as partial:
-                raw_binary.write_csv(self.path, partial, metadata=metadata)
-            return path
-        if path.exists() and path.resolve() == self.path.resolve():
+            self._snapshot(path, metadata)
+            return on_disk
+        if same:
             if not (final or self.persisted):
                 raise OSError("기록 중인 임시 파일 자체에는 저장할 수 없습니다. 다른 이름을 고르세요.")
             self.writer.finalize(metadata)
             self.persisted = True  # the user chose this file; never discard it
-            return path
+            return on_disk
         if final and not self.persisted:
-            self.writer.finalize(metadata)
+            try:
+                self.writer.finalize(metadata)
+            except OSError:
+                # e.g. the spool drive filled up while adding metadata: drop
+                # the partial trailer and copy the records to the target.
+                try:
+                    self.writer._reopen_for_append()
+                except OSError:
+                    pass
+                self._snapshot(path, metadata)
+                return on_disk
             self.writer.close()
             try:
                 raw_binary.move_file(self.path, path)
@@ -136,9 +185,9 @@ class PlotterSpool:
             self.writer.reopen(path)
             self.path = path
             self.persisted = True
-            return path
+            return on_disk
         self._snapshot(path, metadata)
-        return path
+        return on_disk
 
     def _snapshot(self, path, metadata):
         with raw_binary.replacing(path) as partial:
@@ -147,22 +196,6 @@ class PlotterSpool:
             else:
                 header, _ = raw_binary.copy_snapshot(self.path, partial)
                 raw_binary.finalize_copy(partial, header, metadata)
-
-    def _export_after_error(self, path, metadata):
-        """Save the complete rows already on disk after a write failure.
-
-        The spool is left untouched (no rename) and is kept on discard until
-        one such save succeeds, so the data can still be recovered from it.
-        """
-        if path.exists() and path.resolve() == self.path.resolve():
-            raise OSError("기록 오류가 난 임시 파일 자체에는 저장할 수 없습니다. 다른 위치를 고르세요.")
-        _, _, on_disk = raw_binary.read_header(self.path)
-        metadata = dict(metadata)
-        metadata["Recording_write_error"] = str(self._error)
-        metadata["Rows_saved_before_write_error"] = on_disk
-        self._snapshot(path, metadata)
-        self.saved_after_error = True
-        return path
 
     def _stop_thread(self):
         if self._thread.is_alive():
@@ -173,14 +206,11 @@ class PlotterSpool:
         self._stop_thread()
         self.writer.close()
 
-    @property
-    def write_error(self):
-        return self._error
-
     def discard(self):
         self.close()
-        # After a write failure keep the spool until its rows were saved.
-        if not self.persisted and (self._error is None or self.saved_after_error):
+        # After a write error or a failed save, keep the spool until a later
+        # save succeeds, so recorded rows can still be recovered from it.
+        if not self.persisted and self._saved_after == self._failures:
             self.path.unlink(missing_ok=True)
 
 
