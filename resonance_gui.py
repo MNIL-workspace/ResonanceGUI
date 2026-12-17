@@ -86,6 +86,8 @@ from live_particle_peaks import (
 from live_savgol import filter_frequency_ms
 from live_buffers import RollingBuffer
 from session_storage import PlotterSpool, atomic_json, atomic_sweep
+from raw_binary import (EXTENSION as RAW_BINARY_EXTENSION, RAW_OPEN_FILTER,
+                        RAW_SAVE_FILTERS, with_raw_extension)
 from allan_export import save_allan_export
 from pressure_monitor import PressureMonitor, pressure_kpa
 from pressure_feedback import PressureFault
@@ -934,7 +936,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             "live_savgol_window_ms_spin", "live_savgol_order_spin",
             "live_residual_enabled", "pp_reversal_delay_spin", "pp_balance_start_combo",
             "pp_idle_timeout_spin", "pp_directional_delay_check", "pp_reverse_delay_spin",
-            "pp_delay_balance_check", "pp_delay_limit_spin",
+            "pp_delay_balance_check", "pp_delay_limit_spin", "plotter_spool_dir_edit",
         )
         widgets = {name: getattr(self, name) for name in names}
         widgets.update(self._pressure_feedback_settings_widgets())
@@ -1937,9 +1939,22 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         self.plotter_record_check = QCheckBox("전체 원본을 임시 파일에 기록")
         self.plotter_record_check.setChecked(True)
         self.plotter_record_check.setToolTip(
-            "끄면 디스크 기록과 전체 세션 CSV 저장을 건너뜁니다. "
+            "끄면 디스크 기록과 전체 세션 저장을 건너뜁니다. "
             "그래프와 실시간 검출용 최근 표본만 메모리에 유지합니다. 시작 전에 선택하세요.")
-        layout.addWidget(self.plotter_record_check, 4, 0, 1, 2)
+        record_row = QHBoxLayout()
+        record_row.addWidget(self.plotter_record_check)
+        self.plotter_spool_dir_edit = QLineEdit()
+        self.plotter_spool_dir_edit.setPlaceholderText("임시 기록 폴더 (비우면 시스템 임시 폴더)")
+        self.plotter_spool_dir_edit.setToolTip(
+            "기록 중 원본은 이 폴더의 resonance_plotter_unsaved_*.rgraw 파일에 바이너리로 쌓입니다.\n"
+            "저장 위치와 같은 드라이브로 두면 .rgraw 저장이 복사 없이 즉시 끝납니다.\n"
+            "저장하지 않으면 다음 시작이나 종료 때 삭제됩니다. 프로그램이 비정상 종료되면 파일이 남아\n"
+            "raw_convert.py로 복구할 수 있습니다.")
+        record_row.addWidget(self.plotter_spool_dir_edit, 1)
+        spool_dir_btn = QPushButton("폴더…")
+        spool_dir_btn.clicked.connect(self._choose_plotter_spool_dir)
+        record_row.addWidget(spool_dir_btn)
+        layout.addLayout(record_row, 4, 0, 1, 2)
 
         self.baseline_start_btn = QPushButton("Baseline 테스트 시작 (입자/공압전환 비활성)")
         self.baseline_start_btn.setToolTip("연속 PLL tracking만 기록합니다. Ping-Pong 입자 감지와 자동 압력 전환은 실행되지 않습니다.")
@@ -2065,10 +2080,12 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         self.plotter_std_label.setStyleSheet("font-weight: bold;")
         layout.addWidget(self.plotter_std_label, 10, 0, 1, 2)
 
-        self.save_plotter_btn = QPushButton("전체 세션 CSV로 저장")
+        self.save_plotter_btn = QPushButton("전체 세션 저장 (.rgraw / CSV)")
         self.save_plotter_btn.setToolTip(
             "위 그래프는 '시간축 폭'만큼만 보여주지만, 저장은 Plotter를\n"
-            "시작한 뒤로 지금까지의 전체 기록을 저장합니다."
+            "시작한 뒤로 지금까지의 전체 기록을 저장합니다.\n"
+            ".rgraw 바이너리는 CSV의 약 1/4 크기이며, 분석 도구가 그대로 읽습니다.\n"
+            "CSV가 필요하면 저장 형식에서 CSV를 고르거나 raw_convert.py로 변환하세요."
         )
         self.save_plotter_btn.clicked.connect(self.export_plotter_csv)
         layout.addWidget(self.save_plotter_btn, 11, 0, 1, 2)
@@ -3483,7 +3500,8 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         self._camera_new_measurement()
         if self.plotter_spool is not None:
             self.plotter_spool.discard()
-        self.plotter_spool = PlotterSpool() if self.plotter_record_check.isChecked() else None
+        self.plotter_spool = (PlotterSpool(self.plotter_spool_dir_edit.text().strip() or None)
+                              if self.plotter_record_check.isChecked() else None)
         self.plotter_paused = False
         self.calibration_t, self.calibration_f = [], []
         self._calibration_sample_index = 0
@@ -3969,7 +3987,10 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             try:
                 self.plotter_spool.append(rows)
             except OSError as exc:
-                self.on_plotter_failed(f"임시 기록 파일에 쓸 수 없습니다: {exc}")
+                self.on_plotter_failed(
+                    f"임시 기록 파일에 쓸 수 없습니다: {exc}\n\n"
+                    "기록을 멈췄습니다. 그때까지 기록된 데이터는 '전체 세션 저장'으로 "
+                    "여유 공간이 있는 다른 위치에 저장할 수 있습니다. 저장하기 전에는 임시 파일을 지우지 않습니다.")
                 return
         batch_times = np.fromiter((sample[0] for sample in batch), dtype=float)
         if self._last_raw_t is not None:
@@ -4232,7 +4253,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         })
 
     def load_baseline_csv_for_analysis(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Plotter CSV 불러오기 (분석 전용)", "", "CSV Files (*.csv)")
+        path, _ = QFileDialog.getOpenFileName(self, "Plotter 원본 불러오기 (분석 전용)", "", RAW_OPEN_FILTER)
         if not path:
             return
         try:
@@ -4261,7 +4282,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         }
 
     def select_calibration_blank(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Threshold calibration blank 선택", "", "CSV Files (*.csv)")
+        path, _ = QFileDialog.getOpenFileName(self, "Threshold calibration blank 선택", "", RAW_OPEN_FILTER)
         if not path:
             return
         try:
@@ -4278,7 +4299,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         if self.threshold_calibration_source is None and self.event_threshold_spin.value() <= 0:
             QMessageBox.warning(self, "Calibration 필요", "먼저 독립 Threshold calibration blank를 선택하세요.")
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Evaluation blank 선택", "", "CSV Files (*.csv)")
+        path, _ = QFileDialog.getOpenFileName(self, "Evaluation blank 선택", "", RAW_OPEN_FILTER)
         if not path:
             return
         try:
@@ -4494,17 +4515,44 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             QMessageBox.information(self, "저장할 데이터 없음", "먼저 Plotter를 실행하세요.")
             return
         session_id = self.measurement_metadata.get("SessionID", time.strftime('%Y%m%d_%H%M%S'))
-        default_name = f"raw_{session_id}.csv"
-        path, _ = QFileDialog.getSaveFileName(self, "Plotter 데이터 저장", default_name, "CSV Files (*.csv)")
+        default_name = f"raw_{session_id}{RAW_BINARY_EXTENSION}"
+        start_dir = self.plotter_spool_dir_edit.text().strip()
+        if start_dir and os.path.isdir(start_dir):
+            default_name = os.path.join(start_dir, default_name)
+        path, selected = QFileDialog.getSaveFileName(
+            self, "Plotter 데이터 저장", default_name, RAW_SAVE_FILTERS)
         if not path:
             return
+        path = with_raw_extension(path, selected)
         try:
             self._write_raw_csv(path)
-            QMessageBox.information(self, "저장 완료", f"저장됨: {path}\n({self.plotter_spool.rows} 포인트)")
+            if not self.plotter_spool_dir_edit.text().strip():
+                # Next recording spools on the same drive, so saving is a rename.
+                self.plotter_spool_dir_edit.setText(os.path.dirname(os.path.abspath(path)))
+            saved = self.plotter_spool.last_saved_rows
+            missing = int(self.received_sample_count) - int(saved)
+            if missing > 0 or self.plotter_spool.write_error is not None:
+                QMessageBox.warning(
+                    self, "저장 완료 (누락 있음)",
+                    f"저장됨: {path}\n저장된 포인트 {saved:,} / 수신 {int(self.received_sample_count):,}\n"
+                    f"기록되지 않은 포인트: {max(missing, 0):,}")
+            else:
+                QMessageBox.information(self, "저장 완료", f"저장됨: {path}\n({saved:,} 포인트)")
         except Exception as e:
             QMessageBox.critical(self, "저장 오류", str(e))
 
+    def _choose_plotter_spool_dir(self):
+        directory = QFileDialog.getExistingDirectory(
+            self, "임시 기록 폴더 선택", self.plotter_spool_dir_edit.text().strip())
+        if directory:
+            self.plotter_spool_dir_edit.setText(directory)
+
+    def _plotter_recording_active(self):
+        worker = getattr(self, "plotter_worker", None)
+        return bool(worker is not None and worker.isRunning())
+
     def _write_raw_csv(self, path):
+        """Save the whole raw recording; ``.csv`` or binary by extension."""
         metadata = dict(self.measurement_metadata)
         metadata["Received_sample_count"] = int(self.received_sample_count)
         metadata["Logged_row_count"] = int(self.plotter_spool.rows if self.plotter_spool else 0)
@@ -4515,11 +4563,11 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
                 metadata["Actual_sampling_rate_Hz"] = 1.0 / float(np.median(elapsed))
         if self.plotter_spool is None:
             raise OSError("Plotter 임시 기록 파일이 없습니다.")
-        self.plotter_spool.export(path, metadata)
+        self.plotter_spool.export(path, metadata, final=not self._plotter_recording_active())
 
     def compare_baseline_files(self):
         baseline_paths, _ = QFileDialog.getOpenFileNames(
-            self, "비교할 baseline raw CSV 선택", "", "CSV Files (*.csv)")
+            self, "비교할 baseline raw 파일 선택", "", RAW_OPEN_FILTER)
         if not baseline_paths:
             return
         sweep_paths, _ = QFileDialog.getOpenFileNames(
@@ -4550,16 +4598,20 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             self.log_measured_pressure_a, self.log_measured_pressure_b,
             expected_pll_update_s, self.ui_refresh_durations_s, 0.05,
         )
-        spooled = self.plotter_spool.rows if self.plotter_spool else 0
+        # Judge by complete records in the file, after queued rows are written.
+        spooled = self.plotter_spool.rows_on_disk() if self.plotter_spool else 0
         result["raw_recording"] = {
             "enabled": bool(self.plotter_spool),
             "received_samples": self.received_sample_count,
             "temporary_file_rows": spooled,
+            "write_error": (str(self.plotter_spool.write_error)
+                            if self.plotter_spool is not None and self.plotter_spool.write_error else None),
             "pass": (self.received_sample_count == spooled
+                     and self.plotter_spool.write_error is None
                      if self.plotter_spool is not None else True),
         }
         result["analysis_window"] = (
-            "Recent sampled window; full acquisition is in the temporary CSV."
+            "Recent sampled window; full acquisition is in the temporary raw file."
             if self.plotter_spool is not None else
             "Recent sampled window; temporary raw recording was disabled.")
         result["checks"]["overall_pass"] &= result["raw_recording"]["pass"]
@@ -4599,7 +4651,7 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
         if not directory:
             return
         session_id = self.measurement_metadata.get("SessionID", "unknown")
-        raw_path = os.path.join(directory, f"raw_{session_id}.csv")
+        raw_path = os.path.join(directory, f"raw_{session_id}{RAW_BINARY_EXTENSION}")
         derived_path = os.path.join(directory, f"derived_{session_id}.csv")
         events_path = os.path.join(directory, f"events_{session_id}.csv")
         summary_path = os.path.join(directory, f"summary_{session_id}.json")

@@ -8,6 +8,61 @@ import time
 
 import numpy as np
 
+import raw_binary
+
+
+FIXED_COLUMNS = ["HostPacketTime_s", "ReceivedPairIndex", "Drive_Hz",
+                 "I_counts", "Q_counts", "Magnitude_counts", "Phase_deg",
+                 "PacketIndex", "PairInPacket", "SequenceClass", "MissingPacketsBefore"]
+# 32 bytes per I/Q pair (CSV used about 100).  Values that follow from others
+# are rebuilt on reading: pair index (row number), drive (metadata) and
+# magnitude/phase (from I/Q).
+FIXED_FIELDS = [("HostPacketTime_s", "f8"), ("I_counts", "i4"), ("Q_counts", "i4"),
+                ("PacketIndex", "i8"), ("PairInPacket", "u2"), ("SequenceClass", "text"),
+                ("MissingPacketsBefore", "i4")]
+FIXED_DERIVED = [
+    dict(name="ReceivedPairIndex", kind="row_index"),
+    dict(name="Drive_Hz", kind="metadata", key="Programmed_drive_Hz"),
+    dict(name="Magnitude_counts", kind="hypot", args=["I_counts", "Q_counts"]),
+    dict(name="Phase_deg", kind="phase_deg", args=["I_counts", "Q_counts"]),
+]
+
+
+class _BinaryRun:
+    """``csv.writer``-like front end that buffers metadata, then writes ``.rgraw``."""
+
+    def __init__(self, path):
+        self.path = path
+        self.metadata = {}
+        self.writer = None
+        open(path, "x").close()  # never overwrite an existing run
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.writer is None:
+            self.writer = self._open()
+        self.writer.finalize(self.metadata)
+        self.writer.close()
+        return False
+
+    def _open(self):
+        return raw_binary.RawBinaryWriter(
+            self.path, FIXED_FIELDS, derived=FIXED_DERIVED,
+            columns=FIXED_COLUMNS, metadata=self.metadata)
+
+    def writerow(self, row):
+        if row and row[0] == "# Metadata":
+            self.metadata[row[1]] = row[2]
+
+    def flush(self):
+        if self.writer is None:
+            self.writer = self._open()
+
+    def append_arrays(self, arrays, count):
+        self.writer.append_arrays(arrays, count)
+
 
 def record_fixed_drive(controller, path, frequency, drive, *, stopped, preview, drive_output="DAC_A",
                        settle_s=.6, timeout_s=3., now=time.monotonic, pause=time.sleep):
@@ -29,8 +84,9 @@ def record_fixed_drive(controller, path, frequency, drive, *, stopped, preview, 
 
     count = 0
     # Open before any hardware operation and never overwrite an existing run.
-    with open(path, "x", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.writer(handle)
+    binary = not str(path).lower().endswith(".csv")
+    with (_BinaryRun(path) if binary else open(path, "x", newline="", encoding="utf-8-sig")) as handle:
+        writer = handle if binary else csv.writer(handle)
         try:
             controller.stop_output()
             if stopped():
@@ -52,10 +108,7 @@ def record_fixed_drive(controller, path, frequency, drive, *, stopped, preview, 
                 ("Settling_s", settle_s),
             ):
                 writer.writerow(["# Metadata", key, value])
-            writer.writerow(["HostPacketTime_s", "ReceivedPairIndex", "Drive_Hz",
-                             "I_counts", "Q_counts", "Magnitude_counts", "Phase_deg",
-                             "PacketIndex", "PairInPacket", "SequenceClass",
-                             "MissingPacketsBefore"])
+            writer.writerow(FIXED_COLUMNS)
             handle.flush()
             if stopped():
                 return 0
@@ -82,11 +135,21 @@ def record_fixed_drive(controller, path, frequency, drive, *, stopped, preview, 
                     magnitude = np.hypot(i, q)
                     phase = np.degrees(np.arctan2(q, i))
                     phase[magnitude == 0] = np.nan
-                    writer.writerows(
-                        (f"{t:.9f}", count + k, actual, int(x), int(y), r, phi,
-                         batch.packet_index, k, batch.sequence_classification,
-                         batch.missing_packets if k == 0 else 0)
-                        for k, (x, y, r, phi) in enumerate(zip(i, q, magnitude, phase)))
+                    if binary:
+                        missing = np.zeros(len(i), dtype=np.int32)
+                        missing[0] = batch.missing_packets
+                        writer.append_arrays(dict(
+                            HostPacketTime_s=np.full(len(i), round(t, 9)), I_counts=i,
+                            Q_counts=q, PacketIndex=np.full(len(i), batch.packet_index),
+                            PairInPacket=np.arange(len(i)),
+                            SequenceClass=batch.sequence_classification,
+                            MissingPacketsBefore=missing), len(i))
+                    else:
+                        writer.writerows(
+                            (f"{t:.9f}", count + k, actual, int(x), int(y), r, phi,
+                             batch.packet_index, k, batch.sequence_classification,
+                             batch.missing_packets if k == 0 else 0)
+                            for k, (x, y, r, phi) in enumerate(zip(i, q, magnitude, phase)))
                     count += len(i)
                     last_good = now()
                     if last_good - last_ui >= .15:

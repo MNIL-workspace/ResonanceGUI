@@ -231,8 +231,12 @@ def sample_window_stats(t, start_s, end_s):
 
 def load_raw(path):
     from particle_review_io import read_header
-    metadata, _ = read_header(path)
-    d = pd.read_csv(path, comment='#', encoding='utf-8-sig', low_memory=False)
+    import raw_binary
+    if raw_binary.is_raw_binary(path):
+        metadata, _, d = raw_binary.read_frame(path)
+    else:
+        metadata, _ = read_header(path)
+        d = pd.read_csv(path, comment='#', encoding='utf-8-sig', low_memory=False)
     d.columns = d.columns.str.strip()
     if not {'Time_s', 'Frequency_Hz'} <= set(d.columns):
         raise ValueError('Time_s, Frequency_Hz 열이 필요합니다.')

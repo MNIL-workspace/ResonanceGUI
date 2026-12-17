@@ -98,6 +98,16 @@ def offline_allan(t, f):
 def load_noise_csv(path):
     """Accept Plotter/FPGA raw CSVs; amplitude and phase are optional."""
     path = Path(path).resolve()
+    import raw_binary
+    if raw_binary.is_raw_binary(path):
+        metadata, header, frame = raw_binary.read_frame(path)
+        missing = {"Time_s", "Frequency_Hz"} - set(header)
+        if missing:
+            raise ValueError("필수 열 누락: " + ", ".join(sorted(missing)))
+        columns = {key: frame[key].to_numpy(dtype=float) for key in (
+            "Time_s", "Frequency_Hz", "Amplitude_R_V", "Phase_deg", "PLL_PhaseError_deg")
+            if key in header}
+        return _checked_noise_source(path, metadata, columns)
     metadata, columns = {}, {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         header = None
@@ -125,6 +135,10 @@ def load_noise_csv(path):
                     values.append(float(cell) if cell else np.nan)
                 except ValueError as exc:
                     raise ValueError(f"CSV {line}행 {key}: 숫자가 아닙니다 ({cell!r}).") from exc
+    return _checked_noise_source(path, metadata, columns)
+
+
+def _checked_noise_source(path, metadata, columns):
     if not columns or len(columns["Time_s"]) < 3:
         raise ValueError("분석하려면 최소 3개 샘플이 필요합니다.")
     arrays = {key: np.asarray(value, dtype=float) for key, value in columns.items()}
