@@ -145,6 +145,74 @@ class SessionStorageTests(unittest.TestCase):
             self.assertEqual(source.read_text(encoding="utf-8-sig"), back.read_text(encoding="utf-8-sig"))
 
 
+    def test_interrupted_metadata_write_never_adds_fake_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(100)])
+            output = Path(directory) / "raw.rgraw"
+            long_metadata = {"SessionID": "s", "History": "x" * 5000}
+            spool.export(output, long_metadata, final=True)
+            spool.discard()
+            header, _, _ = raw_binary.read_header(output)
+            boundary = header["data_offset"] + header["finalized_data_bytes"]
+            for cut in (boundary, boundary + 7):  # crash before / during the trailer
+                with output.open("r+b") as handle:
+                    handle.truncate(cut)
+                metadata, _, frame = raw_binary.read_frame(output)
+                self.assertEqual(len(frame), 100)
+                np.testing.assert_array_equal(frame.Time_s, [i / 1800 for i in range(100)])
+                self.assertNotIn("History", metadata)
+
+    def test_failed_move_keeps_spool_usable_for_another_path(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(50)])
+            with patch.object(raw_binary, "move_file", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    spool.export(Path(directory) / "first.rgraw", {"SessionID": "s"}, final=True)
+            self.assertTrue(spool.path.exists())
+            spool.append([raw_row(i) for i in range(50, 60)])
+            second = Path(directory) / "second.rgraw"
+            spool.export(second, {"SessionID": "s"}, final=True)
+            spool.discard()
+            _, _, frame = raw_binary.read_frame(second)
+            self.assertEqual(len(frame), 60)
+
+    def test_saving_onto_the_spool_file_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            with self.assertRaises(OSError):
+                spool.export(spool.path, {"SessionID": "s"}, final=False)
+            spool.export(spool.path, {"SessionID": "s"}, final=True)
+            path = spool.path
+            spool.discard()
+            self.assertTrue(path.exists())
+            self.assertEqual(len(raw_binary.read_frame(path)[2]), 20)
+
+    def test_converter_refuses_to_overwrite_its_own_input(self):
+        import raw_convert
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            csv_path, bin_path = Path(directory) / "run.csv", Path(directory) / "run.rgraw"
+            spool.export(csv_path, {"SessionID": "s"})
+            spool.export(bin_path, {"SessionID": "s"}, final=True)
+            spool.discard()
+            before = csv_path.read_bytes(), bin_path.read_bytes()
+            self.assertEqual(raw_convert.main(["--overwrite", str(csv_path)]), 1)
+            self.assertEqual(raw_convert.main(["--to-binary", "--overwrite", str(bin_path)]), 1)
+            self.assertEqual((csv_path.read_bytes(), bin_path.read_bytes()), before)
+            # A failed conversion keeps an existing target and leaves no partial file.
+            broken = Path(directory) / "broken.rgraw"
+            broken.write_bytes(raw_binary.MAGIC + b"garbage")
+            target = broken.with_suffix(".csv")
+            target.write_text("keep", encoding="utf-8")
+            self.assertEqual(raw_convert.main(["--overwrite", str(broken)]), 1)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(sorted(p.name for p in Path(directory).glob("*.partial")), [])
+
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "last_settings.json"

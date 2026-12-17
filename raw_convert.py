@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 from pathlib import Path
 
@@ -125,25 +126,36 @@ def main(argv=None):
     failures = 0
     for source in _targets(args.paths, suffix):
         target = source.with_suffix(raw_binary.EXTENSION if args.to_binary else ".csv")
+        if target.resolve() == source.resolve():
+            failures += 1
+            print(f"FAILED {source}: input and output are the same file "
+                  f"(use --to-binary for CSV input)", file=sys.stderr)
+            continue
         if target.exists() and not args.overwrite:
             print(f"skip (exists): {target}")
             continue
+        # Convert into a side file; the target is replaced only after success.
+        partial = target.with_name(target.name + ".partial")
         try:
-            if target.exists():
-                target.unlink()
+            partial.unlink(missing_ok=True)
             if args.to_binary:
-                _, rows, bad = csv_to_binary(source, target)
+                if raw_binary.is_raw_binary(source):
+                    raise ValueError("already a .rgraw file")
+                _, rows, bad = csv_to_binary(source, partial)
                 note = f", non-numeric cells stored as NaN: {bad}" if bad else ""
-                ratio = target.stat().st_size / max(source.stat().st_size, 1)
-                print(f"{source} -> {target} ({rows:,} rows, {ratio:.0%} of CSV size{note})")
+                ratio = partial.stat().st_size / max(source.stat().st_size, 1)
+                message = f"{source} -> {target} ({rows:,} rows, {ratio:.0%} of CSV size{note})"
             else:
                 if not raw_binary.is_raw_binary(source):
                     raise ValueError("not a .rgraw file")
                 header, _, rows = raw_binary.read_header(source)
-                raw_binary.write_csv(source, target)
+                raw_binary.write_csv(source, partial)
                 note = " (recovered: recording was not saved normally)" if header["recovered"] else ""
-                print(f"{source} -> {target} ({rows:,} rows){note}")
+                message = f"{source} -> {target} ({rows:,} rows){note}"
+            os.replace(partial, target)
+            print(message)
         except Exception as exc:
+            partial.unlink(missing_ok=True)
             failures += 1
             print(f"FAILED {source}: {exc}", file=sys.stderr)
     return 1 if failures else 0

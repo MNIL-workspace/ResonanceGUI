@@ -212,15 +212,22 @@ class RawBinaryWriter:
 
     # -- finishing --------------------------------------------------------
     def finalize(self, metadata):
-        """Write metadata after the records; appending later is still allowed."""
+        """Write metadata after the records; appending later is still allowed.
+
+        The record boundary reaches the header (and disk) before any trailer
+        byte, so an interruption can never make metadata look like records.
+        """
         self._reopen_for_append()
         self.handle.seek(0, os.SEEK_END)
         data_bytes = self.handle.tell() - self.data_offset
         trailer = json.dumps({str(k): csv_text(v) for k, v in metadata.items()},
                              ensure_ascii=False).encode("utf-8")
-        self.handle.write(trailer)
         self.finalized_bytes = data_bytes
         self._write_header()
+        self.handle.flush()
+        os.fsync(self.handle.fileno())
+        self.handle.seek(self.data_offset + data_bytes)
+        self.handle.write(trailer)
         self.handle.flush()
         os.fsync(self.handle.fileno())
 
@@ -255,8 +262,13 @@ def read_header(path):
         if finalized is not None and offset + int(finalized) <= size:
             data_bytes = int(finalized)
             handle.seek(offset + data_bytes)
-            metadata.update(json.loads(handle.read().decode("utf-8") or "{}"))
             header["recovered"] = False
+            try:
+                metadata.update(json.loads(handle.read().decode("utf-8") or "{}"))
+            except (UnicodeDecodeError, ValueError):
+                # Interrupted while writing metadata: the records are intact.
+                header["recovered"] = True
+                metadata["Metadata_trailer_incomplete"] = "True"
         else:
             data_bytes = max(0, size - offset)
             header["recovered"] = True
@@ -390,16 +402,22 @@ def finalize_copy(target, header, metadata):
     with open(target, "r+b") as handle:
         handle.seek(0, os.SEEK_END)
         data_bytes = handle.tell() - int(header["data_offset"])
-        handle.write(json.dumps({str(k): csv_text(v) for k, v in metadata.items()},
-                                ensure_ascii=False).encode("utf-8"))
         header = dict(header, finalized_data_bytes=data_bytes)
         header.pop("recovered", None)
         encoded = json.dumps(header, ensure_ascii=False, allow_nan=False).encode("utf-8")
         capacity = int(header["data_offset"]) - _PREFIX
         if len(encoded) > capacity:
             raise OSError("binary header is full")
+        # Boundary first, then metadata (same order as RawBinaryWriter.finalize).
         handle.seek(_PREFIX)
         handle.write(encoded + b" " * (capacity - len(encoded)))
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.seek(int(header["data_offset"]) + data_bytes)
+        handle.write(json.dumps({str(k): csv_text(v) for k, v in metadata.items()},
+                                ensure_ascii=False).encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def move_file(source, target):
@@ -410,7 +428,11 @@ def move_file(source, target):
     try:
         os.replace(source, target)
     except OSError:
-        shutil.copyfile(source, target)
+        try:
+            shutil.copyfile(source, target)
+        except BaseException:
+            target.unlink(missing_ok=True)  # never leave a partial copy
+            raise
         source.unlink()
     return target
 

@@ -114,12 +114,20 @@ class PlotterSpool:
             raw_binary.write_csv(self.path, path, metadata=metadata)
             return path
         if path.exists() and path.resolve() == self.path.resolve():
+            if not (final or self.persisted):
+                raise OSError("기록 중인 임시 파일 자체에는 저장할 수 없습니다. 다른 이름을 고르세요.")
             self.writer.finalize(metadata)
+            self.persisted = True  # the user chose this file; never discard it
             return path
         if final and not self.persisted:
             self.writer.finalize(metadata)
             self.writer.close()
-            raw_binary.move_file(self.path, path)
+            try:
+                raw_binary.move_file(self.path, path)
+            except BaseException:
+                # The spool is still in place: keep it writable for another try.
+                self.writer.reopen(self.path)
+                raise
             self.writer.reopen(path)
             self.path = path
             self.persisted = True
