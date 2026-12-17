@@ -61,6 +61,7 @@ class PlotterSpool:
         self.writer = raw_binary.RawBinaryWriter(self.path, RAW_FIELDS)
         self.accepted = 0   # rows handed to append()
         self.dropped = 0    # rows the writer could not store after an error
+        self._processed = 0  # rows taken from the queue by the writer thread
         self.first_t = None
         self.last_t = None
         self.persisted = False
@@ -83,12 +84,17 @@ class PlotterSpool:
             try:
                 if rows is None:
                     return
+                self._processed += len(rows)
                 if self._error is None:
                     self.writer.append_rows(rows)
                 else:
                     self.dropped += len(rows)
             except BaseException as exc:  # reported on the next append/export
-                self.dropped += len(rows)
+                # Part of the failed batch may be on disk: count complete records.
+                try:
+                    self.dropped = self._processed - raw_binary.read_header(self.path)[2]
+                except Exception:
+                    self.dropped += len(rows)
                 self._error = exc
                 self._failures += 1
             finally:

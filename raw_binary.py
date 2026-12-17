@@ -94,7 +94,7 @@ class RawBinaryWriter:
         self.rows = 0
         self.finalized_bytes = None
         self.data_offset = _PREFIX + HEADER_CAPACITY
-        self.handle = open(self.path, "xb" if exclusive else "wb")
+        self.handle = open(self.path, "x+b" if exclusive else "w+b")
         try:
             self.handle.write(MAGIC + HEADER_CAPACITY.to_bytes(4, "little"))
             self._write_header()
@@ -225,11 +225,14 @@ class RawBinaryWriter:
                              ensure_ascii=False).encode("utf-8")
         previous = None
         if self.finalized_bytes is not None:
-            self.handle.seek(self.data_offset + self.finalized_bytes)
+            # Already saved: same records, only the metadata changes.  Every
+            # step that could lose the old metadata is inside the try below.
+            data_bytes = self.finalized_bytes
+            self.handle.seek(self.data_offset + data_bytes)
             previous = self.handle.read()
-        self._reopen_for_append()
-        self.handle.seek(0, os.SEEK_END)
-        data_bytes = self.handle.tell() - self.data_offset
+        else:
+            self.handle.seek(0, os.SEEK_END)
+            data_bytes = self.handle.tell() - self.data_offset
         try:
             self._write_trailer(data_bytes, trailer)
         except BaseException:

@@ -419,6 +419,54 @@ class SessionStorageTests(unittest.TestCase):
             self.assertEqual(raw_convert.main(["--to-binary", "--lossy", str(source)]), 0)
             self.assertTrue(source.with_suffix(".rgraw").exists())
 
+    def test_resave_restores_metadata_when_header_write_fails(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            target = Path(directory) / "saved.rgraw"
+            spool.export(target, {"SessionID": "first"}, final=True)
+            original, calls = spool.writer._write_header, []
+            def failing_once():
+                calls.append(1)
+                if len(calls) == 1:
+                    raise OSError("No space left on device")
+                return original()
+            with patch.object(spool.writer, "_write_header", side_effect=failing_once):
+                with self.assertRaises(OSError):
+                    spool.export(target, {"SessionID": "second"}, final=True)
+            metadata, _, frame = raw_binary.read_frame(target)
+            self.assertEqual((metadata["SessionID"], len(frame)), ("first", 20))
+            spool.discard()
+
+    def test_partially_written_first_batch_is_still_recoverable(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            original = spool.writer.append_rows
+            def partial(rows):
+                original(rows[:60])
+                raise OSError("No space left on device")
+            with patch.object(spool.writer, "append_rows", side_effect=partial):
+                spool.append([raw_row(i) for i in range(100)])
+                spool._queue.join()
+            self.assertEqual(spool.rows, 60)
+            target = Path(directory) / "other.rgraw"
+            spool.export(target, {"Received_sample_count": 100}, final=True)
+            metadata, _, frame = raw_binary.read_frame(target)
+            self.assertEqual((len(frame), metadata["Rows_not_recorded"]), (60, "40"))
+            spool.discard()
+
+    def test_spool_saved_in_place_can_be_saved_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            spool.export(spool.path, {"SessionID": "first"}, final=True)
+            spool.export(spool.path, {"SessionID": "second"}, final=True)
+            metadata, _, frame = raw_binary.read_frame(spool.path)
+            self.assertEqual((metadata["SessionID"], len(frame)), ("second", 20))
+            spool.discard()
+
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "last_settings.json"
