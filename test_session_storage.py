@@ -354,6 +354,71 @@ class SessionStorageTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in Path(directory).iterdir()),
                              ["run.csv", "run.csv.partial", "run.rgraw"])
 
+    def test_missing_rows_count_includes_rows_refused_after_an_error(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(30)])
+            spool.sync()
+            with patch.object(spool.writer, "append_rows", side_effect=OSError("No space left on device")):
+                spool.append([raw_row(i) for i in range(30, 40)])
+                self.assertEqual(spool.rows_on_disk(), 30)  # waits for the queue
+            with self.assertRaises(OSError):
+                spool.append([raw_row(i) for i in range(40, 50)])  # refused, never counted
+            target = Path(directory) / "saved.rgraw"
+            spool.export(target, {"Received_sample_count": 50}, final=True)
+            metadata, _, _ = raw_binary.read_frame(target)
+            self.assertEqual((metadata["Logged_row_count"], metadata["Rows_not_recorded"]), ("30", "20"))
+            spool.discard()
+
+    def test_failed_resave_keeps_previous_metadata(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(20)])
+            target = Path(directory) / "saved.rgraw"
+            spool.export(target, {"SessionID": "first"}, final=True)
+            original = spool.writer._write_trailer
+            def disk_full(data_bytes, trailer):
+                if b"second" in trailer:
+                    original(data_bytes, trailer[:5])  # partly written, then full
+                    raise OSError("No space left on device")
+                return original(data_bytes, trailer)
+            with patch.object(spool.writer, "_write_trailer", side_effect=disk_full):
+                with self.assertRaises(OSError):
+                    spool.export(target, {"SessionID": "second"}, final=True)
+            metadata, _, frame = raw_binary.read_frame(target)
+            self.assertEqual((metadata["SessionID"], len(frame)), ("first", 20))
+            spool.discard()
+
+    def test_converter_types_columns_from_the_whole_file(self):
+        import raw_convert
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "other.csv"
+            lines = ["Time_s,Frequency_Hz,Note"] + [f"{i},{1000 + i}," for i in range(60)]
+            lines[55] = "54,1054,valve opened"
+            source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            target = Path(directory) / "other.rgraw"
+            raw_convert.csv_to_binary(source, target, chunk_rows=10)
+            _, _, frame = raw_binary.read_frame(target)
+            self.assertEqual(frame.Note.iloc[54], "valve opened")
+            self.assertEqual(len(frame), 60)
+
+    def test_converter_refuses_lossy_conversion_unless_asked(self):
+        import raw_convert
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(5)])
+            source = Path(directory) / "raw.csv"
+            spool.export(source, {"SessionID": "s"})
+            spool.discard()
+            text = source.read_text(encoding="utf-8-sig").replace(",12.5,", ",oops,", 1)
+            source.write_text(text, encoding="utf-8-sig")
+            self.assertEqual(raw_convert.main(["--to-binary", str(source)]), 1)
+            self.assertFalse(source.with_suffix(".rgraw").exists())
+            self.assertEqual(raw_convert.main(["--to-binary", "--lossy", str(source)]), 0)
+            self.assertTrue(source.with_suffix(".rgraw").exists())
+
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "last_settings.json"

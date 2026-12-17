@@ -92,5 +92,16 @@ class LivePlotterControlTests(unittest.TestCase):
         self.window._reset_plotter_logs()  # a new run must not delete the saved file
         self.assertTrue(saved.exists())
 
+    def test_integration_check_waits_for_queued_rows_and_fails_on_write_error(self):
+        self.window._reset_plotter_logs()
+        self.window.on_plotter_batch([self.sample(0.1 + i * .00008) for i in range(10)])
+        spool = self.window.plotter_spool
+        spool.sync()
+        with patch.object(spool.writer, "append_rows", side_effect=OSError("No space left on device")):
+            self.window.on_plotter_batch([self.sample(0.2 + i * .00008) for i in range(5)])
+            recording = self.window._integration_result()["raw_recording"]
+        self.assertEqual(recording["temporary_file_rows"], 10)
+        self.assertFalse(recording["pass"])
+
 if __name__ == "__main__":
     unittest.main()

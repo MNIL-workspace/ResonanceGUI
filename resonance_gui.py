@@ -4598,7 +4598,8 @@ class MainWindow(PressureFeedbackMixin, CameraLinkMixin, HF2FeaturesMixin, QMain
             self.log_measured_pressure_a, self.log_measured_pressure_b,
             expected_pll_update_s, self.ui_refresh_durations_s, 0.05,
         )
-        spooled = self.plotter_spool.rows if self.plotter_spool else 0
+        # Judge by complete records in the file, after queued rows are written.
+        spooled = self.plotter_spool.rows_on_disk() if self.plotter_spool else 0
         result["raw_recording"] = {
             "enabled": bool(self.plotter_spool),
             "received_samples": self.received_sample_count,

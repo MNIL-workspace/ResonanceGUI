@@ -218,12 +218,30 @@ class RawBinaryWriter:
 
         The record boundary reaches the header (and disk) before any trailer
         byte, so an interruption can never make metadata look like records.
+        Re-finalizing a saved file restores its previous metadata if the new
+        metadata cannot be written (e.g. disk full).
         """
+        trailer = json.dumps({str(k): csv_text(v) for k, v in metadata.items()},
+                             ensure_ascii=False).encode("utf-8")
+        previous = None
+        if self.finalized_bytes is not None:
+            self.handle.seek(self.data_offset + self.finalized_bytes)
+            previous = self.handle.read()
         self._reopen_for_append()
         self.handle.seek(0, os.SEEK_END)
         data_bytes = self.handle.tell() - self.data_offset
-        trailer = json.dumps({str(k): csv_text(v) for k, v in metadata.items()},
-                             ensure_ascii=False).encode("utf-8")
+        try:
+            self._write_trailer(data_bytes, trailer)
+        except BaseException:
+            if previous is not None:
+                try:
+                    self._write_trailer(data_bytes, previous)
+                except BaseException:
+                    pass
+            raise
+
+    def _write_trailer(self, data_bytes, trailer):
+        self.handle.truncate(self.data_offset + data_bytes)
         self.finalized_bytes = data_bytes
         self._write_header()
         self.handle.flush()

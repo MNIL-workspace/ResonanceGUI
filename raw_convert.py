@@ -57,30 +57,39 @@ def _csv_layout(path):
     raise ValueError(f"CSV header not found: {path}")
 
 
-def _schema(columns, first_chunk):
+def _chunks(source, columns, skip, chunk_rows):
+    return pd.read_csv(source, skiprows=skip, header=None, names=columns, dtype=str,
+                       keep_default_na=False, chunksize=chunk_rows, encoding="utf-8-sig")
+
+
+def _schema(source, columns, skip, chunk_rows):
     if columns == RAW_COLUMNS:
         return RAW_FIELDS, (), None
     if columns == FIXED_COLUMNS:
         return FIXED_FIELDS, FIXED_DERIVED, FIXED_COLUMNS
-    fields = []
-    for name in columns:
-        values = first_chunk[name]
-        numeric = pd.to_numeric(values.replace("", np.nan), errors="coerce")
-        text_like = numeric.isna() & values.ne("")
-        fields.append((name, "text" if text_like.any() else "f8"))
-    return fields, (), None
+    # Unknown layout: a column is numeric only if every row of the file is.
+    text = set()
+    with _chunks(source, columns, skip, chunk_rows) as reader:
+        for chunk in reader:
+            for name in columns:
+                if name in text:
+                    continue
+                values = chunk[name]
+                numeric = pd.to_numeric(values.replace("", np.nan), errors="coerce")
+                if (numeric.isna() & values.ne("")).any():
+                    text.add(name)
+    return [(name, "text" if name in text else "f8") for name in columns], (), None
 
 
 def csv_to_binary(source, target, *, chunk_rows=200_000, exclusive=True):
     metadata, columns, skip = _csv_layout(source)
-    reader = pd.read_csv(source, skiprows=skip, header=None, names=columns, dtype=str,
-                         keep_default_na=False, chunksize=chunk_rows, encoding="utf-8-sig")
+    fields, derived, order = _schema(source, columns, skip, chunk_rows)
+    reader = _chunks(source, columns, skip, chunk_rows)
     writer = None
     rows = 0
     try:
         for chunk in reader:
             if writer is None:
-                fields, derived, order = _schema(columns, chunk)
                 writer = raw_binary.RawBinaryWriter(target, fields, derived=derived,
                                                     columns=order, exclusive=exclusive)
             arrays = {}
@@ -120,6 +129,8 @@ def main(argv=None):
     parser.add_argument("paths", nargs="+", help="files or folders")
     parser.add_argument("--to-binary", action="store_true", help="CSV -> .rgraw")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--lossy", action="store_true",
+                        help="accept non-numeric cells in numeric columns as NaN")
     args = parser.parse_args(argv)
     suffix = ".csv" if args.to_binary else raw_binary.EXTENSION
     failures = 0
@@ -142,6 +153,9 @@ def main(argv=None):
             with raw_binary.replacing(target) as partial:
                 if args.to_binary:
                     _, rows, bad = csv_to_binary(source, partial, exclusive=False)
+                    if bad and not args.lossy:
+                        raise ValueError(f"non-numeric cells in numeric columns {bad}; nothing "
+                                         f"written (use --lossy to store them as NaN)")
                     note = f", non-numeric cells stored as NaN: {bad}" if bad else ""
                     ratio = partial.stat().st_size / max(source.stat().st_size, 1)
                     message = f"{source} -> {target} ({rows:,} rows, {ratio:.0%} of CSV size{note})"

@@ -117,6 +117,11 @@ class PlotterSpool:
         self._drain()
         self._raise_error()
 
+    def rows_on_disk(self):
+        """Wait for queued rows, then count the complete records in the file."""
+        self._drain()
+        return raw_binary.read_header(self.path)[2]
+
     @property
     def write_error(self):
         return self._error
@@ -128,8 +133,9 @@ class PlotterSpool:
         binary file: renamed into place when ``final`` (recording stopped),
         otherwise copied as a snapshot while recording continues.  The saved
         row count comes from the file itself (``last_saved_rows``) and is
-        written as ``Logged_row_count``; rows that never reached the disk are
-        reported as ``Rows_not_recorded``.
+        written as ``Logged_row_count``; rows that never reached the disk
+        (against ``Received_sample_count`` when given) are reported as
+        ``Rows_not_recorded``.
         """
         path = Path(path)
         self._drain()
@@ -144,8 +150,13 @@ class PlotterSpool:
     def _export(self, path, metadata, final):
         _, _, on_disk = raw_binary.read_header(self.path)
         metadata["Logged_row_count"] = on_disk
-        if on_disk != self.accepted:
-            metadata["Rows_not_recorded"] = self.accepted - on_disk
+        expected = self.accepted
+        try:  # rows refused after a write error never reached append()
+            expected = max(expected, int(metadata.get("Received_sample_count", 0)))
+        except (TypeError, ValueError):
+            pass
+        if on_disk != expected:
+            metadata["Rows_not_recorded"] = expected - on_disk
         if self._error is not None:
             metadata["Recording_write_error"] = str(self._error)
         same = path.exists() and path.resolve() == self.path.resolve()
