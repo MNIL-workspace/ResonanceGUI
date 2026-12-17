@@ -1,12 +1,14 @@
 """Disk-backed Plotter rows and small persistent GUI state."""
-import csv
 import json
 import os
-import shutil
+import queue
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
+
+import raw_binary
 
 
 RAW_COLUMNS = [
@@ -21,43 +23,124 @@ RAW_COLUMNS = [
 ]
 
 
+# Storage type of each raw column.  Time and frequency stay float64; the
+# other measured values keep ~7 significant digits as float32.
+RAW_KINDS = {
+    "SessionID": "text", "Time_s": "f8", "Frequency_Hz": "f8", "Amplitude_R_V": "f4",
+    "Phase_deg": "f4", "X_V": "f4", "Y_V": "f4", "PLL_TargetPhase_deg": "f4",
+    "PLL_PhaseError_deg": "f4", "PLL_FrequencyCommand_Hz": "f8", "PLL_Correction_Hz": "f4",
+    "PLL_LockStatus": "f4", "PLLStatusAge_s": "f4", "PressureCommand_A_V": "f4",
+    "PressureCommand_B_V": "f4", "FlowDirection": "text", "SwitchState": "text",
+    "SwitchEvent": "f4", "MeasuredPressure_A_kPa": "f4", "MeasuredPressure_B_kPa": "f4",
+    "MeasuredDifferentialPressure_kPa": "f4", "Temperature_C": "f4",
+    "DemodReadLatency_s": "f4", "PLLReadLatency_s": "f4", "PressureControlMode": "text",
+    "PressureTargetDifferential_kPa": "f4", "PressureControlState": "text",
+    "PressureSampleAge_s": "f4", "PressureSampleID": "f8", "PressureControlLog": "text",
+}
+RAW_FIELDS = [(name, RAW_KINDS[name]) for name in RAW_COLUMNS]
+UNSAVED_PREFIX = "resonance_plotter_unsaved_"
+
+
 class PlotterSpool:
-    def __init__(self):
-        fd, name = tempfile.mkstemp(prefix="resonance_plotter_", suffix=".csv")
+    """Disk-backed raw rows written by a background thread in binary form.
+
+    Rows go to ``directory`` (the system temporary folder when empty).  Saving
+    to ``.rgraw`` after recording has stopped renames this file instead of
+    copying it, so a save does not need twice the disk space.  A file that is
+    never saved is deleted by :meth:`discard`, as before.
+    """
+
+    def __init__(self, directory=None):
+        directory = Path(directory) if directory else None
+        if directory is not None and not directory.is_dir():
+            directory = None
+        fd, name = tempfile.mkstemp(prefix=UNSAVED_PREFIX, suffix=raw_binary.EXTENSION,
+                                    dir=str(directory) if directory else None)
+        os.close(fd)
         self.path = Path(name)
-        self.handle = os.fdopen(fd, "w", newline="", encoding="utf-8")
-        self.writer = csv.writer(self.handle)
+        self.writer = raw_binary.RawBinaryWriter(self.path, RAW_FIELDS)
         self.rows = 0
         self.first_t = None
         self.last_t = None
+        self.persisted = False
+        self._error = None
+        self._queue = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="PlotterSpoolWriter", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while True:
+            rows = self._queue.get()
+            try:
+                if rows is None:
+                    return
+                if self._error is None:
+                    self.writer.append_rows(rows)
+            except BaseException as exc:  # reported on the next append/export
+                self._error = exc
+            finally:
+                self._queue.task_done()
+
+    def _raise_error(self):
+        if self._error is not None:
+            raise OSError(f"raw recording write failed: {self._error}") from self._error
 
     def append(self, rows):
         if not rows:
             return
-        self.writer.writerows(rows)
+        self._raise_error()
+        self._queue.put(list(rows))
         self.rows += len(rows)
         if self.first_t is None:
             self.first_t = float(rows[0][1])
         self.last_t = float(rows[-1][1])
-        self.handle.flush()
 
-    def export(self, path, metadata):
-        self.handle.flush()
-        with open(path, "w", newline="", encoding="utf-8-sig") as output:
-            writer = csv.writer(output)
-            for key, value in metadata.items():
-                writer.writerow(["# Metadata", key, value])
-            writer.writerow(RAW_COLUMNS)
-            with self.path.open("r", encoding="utf-8", newline="") as source:
-                shutil.copyfileobj(source, output, length=1024 * 1024)
+    def sync(self):
+        """Wait until every appended row is on disk."""
+        if self._thread.is_alive():
+            self._queue.join()
+        self._raise_error()
+
+    def export(self, path, metadata, final=False):
+        """Save every row with ``metadata``.
+
+        ``.csv`` targets get the legacy CSV layout.  Other targets get the
+        binary file: renamed into place when ``final`` (recording stopped),
+        otherwise copied as a snapshot while recording continues.
+        """
+        self.sync()
+        path = Path(path)
+        if path.suffix.lower() == ".csv":
+            raw_binary.write_csv(self.path, path, metadata=metadata)
+            return path
+        if path.exists() and path.resolve() == self.path.resolve():
+            self.writer.finalize(metadata)
+            return path
+        if final and not self.persisted:
+            self.writer.finalize(metadata)
+            self.writer.close()
+            raw_binary.move_file(self.path, path)
+            self.writer.reopen(path)
+            self.path = path
+            self.persisted = True
+            return path
+        header, _ = raw_binary.copy_snapshot(self.path, path)
+        raw_binary.finalize_copy(path, header, metadata)
+        return path
+
+    def _stop_thread(self):
+        if self._thread.is_alive():
+            self._queue.put(None)
+            self._thread.join(10)
 
     def close(self):
-        if not self.handle.closed:
-            self.handle.close()
+        self._stop_thread()
+        self.writer.close()
 
     def discard(self):
         self.close()
-        self.path.unlink(missing_ok=True)
+        if not self.persisted:
+            self.path.unlink(missing_ok=True)
 
 
 def atomic_json(path, data):

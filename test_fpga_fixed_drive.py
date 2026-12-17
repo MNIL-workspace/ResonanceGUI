@@ -85,6 +85,35 @@ class FixedDriveTests(unittest.TestCase):
         self.assertEqual(rows[0]["HostPacketTime_s"], rows[1]["HostPacketTime_s"])
         self.assertAlmostEqual(float(rows[0]["Phase_deg"]), 53.13, places=2)
 
+    def test_binary_recording_matches_csv_columns(self):
+        import raw_binary
+        csv_board, updates = FakeBoard(), []
+        self.record(csv_board, lambda: len(updates) >= 3, lambda *args: updates.append(args))
+        with self.path.open(encoding="utf-8-sig") as file:
+            expected = list(csv.DictReader(line for line in file if not line.startswith("#")))
+        self.path = self.path.with_suffix(".rgraw")
+        board, updates = FakeBoard(), []
+        n = self.record(board, lambda: len(updates) >= 3, lambda *args: updates.append(args))
+        self.assertEqual(board.calls[-2:], ["off", "close"])
+        self.assertTrue(raw_binary.is_raw_binary(self.path))
+        metadata, columns, frame = raw_binary.read_frame(self.path)
+        self.assertEqual(n, len(frame))
+        self.assertEqual(columns, list(expected[0]))
+        self.assertEqual(metadata["Programmed_drive_Hz"], "42000.001")
+        self.assertEqual(len(frame), len(expected))
+        for row, (_, got) in zip(expected, frame.iterrows()):
+            for name in ("HostPacketTime_s", "Drive_Hz", "Magnitude_counts", "Phase_deg"):
+                self.assertAlmostEqual(float(row[name]), float(got[name]), places=9)
+            for name in ("ReceivedPairIndex", "I_counts", "Q_counts", "PacketIndex",
+                         "PairInPacket", "MissingPacketsBefore"):
+                self.assertEqual(int(row[name]), int(got[name]), name)
+            self.assertEqual(row["SequenceClass"], got["SequenceClass"])
+        converted = self.path.with_name("converted.csv")
+        raw_binary.write_csv(self.path, converted)
+        with converted.open(encoding="utf-8-sig") as file:
+            rows = list(csv.DictReader(line for line in file if not line.startswith("#")))
+        self.assertEqual([r["PairInPacket"] for r in rows], [r["PairInPacket"] for r in expected])
+
     def test_failure_during_start_closes_both_paths(self):
         board = FakeBoard()
         board.fail_start = True

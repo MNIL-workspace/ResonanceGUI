@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                              QLabel, QPushButton, QVBoxLayout)
 
 from fpga_fixed_drive import record_fixed_drive
+from raw_binary import RAW_SAVE_FILTERS, with_raw_extension
 from fpga_i18n import FileDialog
 
 
@@ -86,13 +87,12 @@ class FixedDriveDialog(QDialog):
     def start(self):
         if self.worker is not None:
             return
-        path, _ = FileDialog.getSaveFileName(
-            self, "고정 주파수 I/Q 저장", datetime.now().strftime("fpga_fixed_%Y%m%d_%H%M%S.csv"),
-            "CSV (*.csv)")
+        path, selected = FileDialog.getSaveFileName(
+            self, "고정 주파수 I/Q 저장", datetime.now().strftime("fpga_fixed_%Y%m%d_%H%M%S.rgraw"),
+            RAW_SAVE_FILTERS)
         if not path:
             return
-        if not path.lower().endswith(".csv"):
-            path += ".csv"
+        path = with_raw_extension(path, selected)
         for history in self.history:
             history.clear()
         for curve in self.curves:

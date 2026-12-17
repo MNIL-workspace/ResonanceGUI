@@ -5,8 +5,18 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+
+import raw_binary
 
 from session_storage import PlotterSpool, RAW_COLUMNS, atomic_json, atomic_sweep
+
+
+def raw_row(index):
+    return ["s", index / 1800, 1.2e6 + index * 1e-4, 1e-3 + index * 1e-9, 12.5, 1e-3, -2e-6,
+            0.0, 0.01 * (index % 7), 1.2e6 + index * 1e-4, 0.25, 1, 0.05, 1.5, 1.2, "A_to_B",
+            "Manual", 0, 12.0, 10.0, 2.0, 25.0, 1e-3, 2e-3, "manual_voltage", "", "OFF",
+            None, index // 10, ""]
 
 
 class SessionStorageTests(unittest.TestCase):
@@ -24,10 +34,116 @@ class SessionStorageTests(unittest.TestCase):
                 exported = list(csv.reader(handle))
             self.assertEqual(exported[0], ["# Metadata", "SessionID", "session"])
             self.assertEqual(exported[2], RAW_COLUMNS)
-            self.assertEqual(exported[3:], [[str(value) for value in row] for row in rows])
+            self.assertEqual(len(exported) - 3, len(rows))
+            for written, row in zip(exported[3:], rows):
+                self.assertEqual(written[0], "session")
+                self.assertEqual(float(written[1]), row[1])
+                self.assertEqual(float(written[2]), row[2])
+                self.assertEqual(written[3:], [""] * (len(RAW_COLUMNS) - 3))
             spool.discard()
             self.assertFalse(temp_path.exists())
             self.assertTrue(output.exists())
+
+    def test_final_binary_save_renames_spool_and_keeps_it_after_discard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            temp_path = spool.path
+            self.assertEqual(temp_path.parent, Path(directory))
+            spool.append([raw_row(i) for i in range(1000)])
+            snapshot = Path(directory) / "snapshot.rgraw"
+            spool.export(snapshot, {"SessionID": "s", "Logged_row_count": 1000}, final=False)
+            self.assertTrue(temp_path.exists())
+            output = Path(directory) / "raw.rgraw"
+            spool.export(output, {"SessionID": "s", "Logged_row_count": 1000}, final=True)
+            self.assertFalse(temp_path.exists())
+            spool.discard()
+            self.assertTrue(output.exists())
+            for path in (snapshot, output):
+                metadata, columns, frame = raw_binary.read_frame(path)
+                self.assertEqual(metadata, {"SessionID": "s", "Logged_row_count": "1000"})
+                self.assertEqual(columns, RAW_COLUMNS)
+                np.testing.assert_array_equal(frame.Time_s, [i / 1800 for i in range(1000)])
+                np.testing.assert_array_equal(frame.Frequency_Hz, [1.2e6 + i * 1e-4 for i in range(1000)])
+                self.assertEqual(frame.FlowDirection.iloc[0], "A_to_B")
+                self.assertTrue(pd.isna(frame.PressureControlLog.iloc[0]))
+
+    def test_binary_matches_csv_for_every_raw_reader(self):
+        from baseline_analysis import load_plotter_csv
+        from baseline_offline import load_noise_csv
+        from particle_review_core import load_raw
+        from particle_review_io import load_review_csv
+        import pingpong_review
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(3000)])
+            metadata = {"SessionID": "s", "Measurement_start_timestamp_local": "2026-12-17T15:00:00",
+                        "Nested": {"a": [1, 2]}}
+            csv_path, bin_path = Path(directory) / "raw.csv", Path(directory) / "raw.rgraw"
+            spool.export(csv_path, metadata)
+            spool.export(bin_path, metadata, final=True)
+            spool.discard()
+            a, b = load_plotter_csv(csv_path), load_plotter_csv(bin_path)
+            self.assertEqual(a["metadata"], b["metadata"])
+            self.assertEqual(a["header"], b["header"])
+            # Time and frequency are exact; other columns are float32 on disk.
+            for key in ("time_s", "frequency_hz"):
+                np.testing.assert_array_equal(a[key], b[key])
+            for key in ("amplitude_v", "phase_deg", "phase_error_deg"):
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-6)
+            self.assertEqual(a["rows"][5]["FlowDirection"], b["rows"][5]["FlowDirection"])
+            self.assertEqual(float(a["rows"][5]["Time_s"]), float(b["rows"][5]["Time_s"]))
+            a, b = load_noise_csv(csv_path), load_noise_csv(bin_path)
+            for key in a["columns"]:
+                np.testing.assert_allclose(a["columns"][key], b["columns"][key], rtol=1e-6)
+            (fa, ma), (fb, mb) = load_raw(csv_path), load_raw(bin_path)
+            self.assertEqual(ma, mb)
+            self.assertEqual(list(fa.columns), list(fb.columns))
+            for name in fa.columns:
+                if pd.api.types.is_numeric_dtype(fa[name]):
+                    np.testing.assert_allclose(fa[name].to_numpy(float), fb[name].to_numpy(float),
+                                               rtol=1e-6, err_msg=name)
+                else:
+                    self.assertEqual(fa[name].fillna("").astype(str).tolist(),
+                                     fb[name].fillna("").astype(str).tolist(), name)
+            (ra, _), (rb, _) = load_review_csv(csv_path, use_cache=False), load_review_csv(bin_path)
+            np.testing.assert_array_equal(ra.Frequency_Hz, rb.Frequency_Hz)
+            self.assertEqual(rb.FlowDirection.astype(str).iloc[0], "A_to_B")
+            self.assertEqual(pingpong_review.read_metadata(csv_path), pingpong_review.read_metadata(bin_path))
+            for (ba, la), (bb, lb) in zip(pingpong_review.blocks(csv_path), pingpong_review.blocks(bin_path)):
+                np.testing.assert_allclose(ba, bb, rtol=1e-6)
+                np.testing.assert_array_equal(la, lb)
+
+    def test_unfinalized_recording_keeps_complete_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(100)])
+            spool.sync()
+            path = spool.path
+            spool.writer.close()  # simulated crash: no metadata trailer
+            with path.open("ab") as handle:
+                handle.write(b"partial")
+            metadata, _, frame = raw_binary.read_frame(path)
+            self.assertEqual(len(frame), 100)
+            self.assertEqual(metadata["Recovered_unfinalized_recording"], "True")
+            spool.discard()
+
+    def test_converter_round_trips_binary_and_csv(self):
+        import raw_convert
+        with tempfile.TemporaryDirectory() as directory:
+            spool = PlotterSpool(directory)
+            spool.append([raw_row(i) for i in range(2500)])
+            source = Path(directory) / "first.csv"
+            spool.export(source, {"SessionID": "s"})
+            spool.discard()
+            self.assertEqual(raw_convert.main(["--to-binary", str(source)]), 0)
+            binary = source.with_suffix(".rgraw")
+            self.assertLess(binary.stat().st_size, source.stat().st_size)
+            back = Path(directory) / "back" / "first.csv"
+            back.parent.mkdir()
+            binary.rename(back.with_suffix(".rgraw"))
+            self.assertEqual(raw_convert.main([str(back.parent)]), 0)
+            self.assertEqual(source.read_text(encoding="utf-8-sig"), back.read_text(encoding="utf-8-sig"))
+
 
     def test_last_settings_and_sweep_are_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -6,6 +6,7 @@ from PyQt5 import QtCore, QtWidgets
 import pyqtgraph as pg
 
 from baseline_offline import analyze_noise, load_noise_csv, save_noise_result
+from raw_binary import RAW_OPEN_FILTER
 
 
 class Worker(QtCore.QThread):
@@ -176,7 +177,7 @@ class BaselineOfflineWindow(QtWidgets.QMainWindow):
 
     def open_csv(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "노이즈 CSV 선택", str(Path(__file__).parent / "Noise Data"), "CSV (*.csv)")
+            self, "노이즈 CSV 선택", str(Path(__file__).parent / "Noise Data"), RAW_OPEN_FILTER)
         if path:
             self.load_path(path)
 
