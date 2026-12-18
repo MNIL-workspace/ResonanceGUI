@@ -447,7 +447,13 @@ def evaluate_blank(t, frequency, calibration, baseline_s=0.4, guard_s=0.05,
 
 
 def load_plotter_csv(path):
-    """Load legacy/current Plotter CSV with optional # Metadata preamble."""
+    """Load legacy/current Plotter CSV with optional # Metadata preamble.
+
+    ``.rgraw`` binary recordings are detected by content and give the same keys.
+    """
+    import raw_binary
+    if raw_binary.is_raw_binary(path):
+        return _load_plotter_binary(path, raw_binary)
     metadata={}; rows=[]; header=None
     with open(path, newline="", encoding="utf-8-sig") as handle:
         for row in csv.reader(handle):
@@ -468,6 +474,33 @@ def load_plotter_csv(path):
     if "PLL_PhaseError_deg" in header:
         result["phase_error_deg"] = numeric("PLL_PhaseError_deg")
     return result
+
+
+def _load_plotter_binary(path, raw_binary):
+    metadata, header, frame = raw_binary.read_frame(path)
+    required=("Time_s","Frequency_Hz","Amplitude_R_V","Phase_deg")
+    missing=[column for column in required if column not in header]
+    if missing: raise ValueError("필수 column 누락: "+", ".join(missing))
+    numeric = lambda column: frame[column].to_numpy(dtype=float)
+    result = {"metadata":metadata,"header":header,"rows":_LazyRows(frame),"time_s":numeric("Time_s"),
+              "frequency_hz":numeric("Frequency_Hz"),"amplitude_v":numeric("Amplitude_R_V"),
+              "phase_deg":numeric("Phase_deg")}
+    if "PLL_PhaseError_deg" in header:
+        result["phase_error_deg"] = numeric("PLL_PhaseError_deg")
+    return result
+
+
+class _LazyRows:
+    """Row dictionaries built on demand; long recordings stay columnar."""
+    def __init__(self, frame): self.frame = frame
+    def __len__(self): return len(self.frame)
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        return {key: ("" if value is None or (isinstance(value, float) and not np.isfinite(value)) else str(value))
+                for key, value in self.frame.iloc[index].items()}
+    def __iter__(self):
+        return (self[i] for i in range(len(self)))
 
 
 def transient_flags(t, frequency, amplitude=None, phase=None, window_s=10.0, multiplier=5.0,

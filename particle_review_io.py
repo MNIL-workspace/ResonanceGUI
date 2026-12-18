@@ -10,6 +10,8 @@ from threading import Lock
 import numpy as np
 import pandas as pd
 
+import raw_binary
+
 TEXT_COLUMNS = {'SessionID', 'FlowDirection', 'SwitchState', 'PressureControlMode',
                 'PressureControlState', 'PressureControlLog'}
 CACHE_VERSION = 1
@@ -18,6 +20,9 @@ _HEADER_CSV_LOCK = Lock()
 
 def read_header(path):
     path = Path(path)
+    if raw_binary.is_raw_binary(path):
+        header, metadata, _ = raw_binary.read_header(path)
+        return metadata, list(header['columns'])
     metadata = {}
     with _HEADER_CSV_LOCK, path.open(encoding='utf-8-sig', newline='') as handle:
         original_limit = csv.field_size_limit()
@@ -67,6 +72,15 @@ def load_review_csv(path, *, use_cache=None, cache_root=None, progress=None, can
         if cancelled and cancelled():
             from particle_detection import AnalysisCancelled
             raise AnalysisCancelled()
+    if raw_binary.is_raw_binary(path):
+        # Already columnar on disk: no parse and no cache needed.
+        check()
+        metadata, _, data = raw_binary.read_frame(path, text='category')
+        validate_data(data, allow_frequency_gaps=True)
+        if progress:
+            progress(len(data))
+        data.attrs['import'] = dict(cache_hit=False, cache_path=None, binary=True)
+        return data, metadata
     stat = path.stat()
     if use_cache is None:
         use_cache = stat.st_size >= 32 * 1024 ** 2

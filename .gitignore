@@ -10,16 +10,25 @@
 !/pyproject.toml
 !/requirements*.txt
 
-# Keep scripts in these directories alongside locally generated results.
-!/analysis/
-!/analysis/**/
-!/analysis/**/*.py
-!/analysis_outputs/
-!/analysis_outputs/**/
-!/analysis_outputs/**/*.py
-!/diagnostics/
-!/diagnostics/**/
-!/diagnostics/**/*.py
+# analysis/, analysis_outputs/ and diagnostics/ hold one-off experiment analysis scripts and
+# their results. They stay local (removed from the repository on 2026-12-18).
+
+# Solenoid valve firmware, upload/diagnostic scripts and change log.
+# firmware_tools/firmware_check/ (logs, original flash backup) and the one-off scripts used to
+# diagnose the old toggle firmware (serial_probe, semantics_test, reset_off, force_off) stay local.
+!/VALVE_CHANGES.md
+!/firmware_tools/
+!/firmware_tools/Upload_ValveOnly.bat
+!/firmware_tools/check_valve_only.py
+!/firmware_tools/Channel_Scan.bat
+!/firmware_tools/channel_scan.py
+!/firmware_tools/Read_Uno_Firmware.bat
+!/firmware_tools/firmware_strings.py
+!/firmware_tools/Run_Unit_Tests.bat
+!/firmware_tools/Run_Valve_Tests.bat
+!/firmware_tools/live_worker_check.py
+!/firmware_tools/valve_only/
+!/firmware_tools/valve_only/*.ino
 
 # Inputs required by the automated tests.
 !/testdata/

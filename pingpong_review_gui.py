@@ -11,6 +11,7 @@ import pandas as pd
 
 from particle_detection import AnalysisCancelled
 from pingpong_review import END_METRICS, METRICS, analyze_recordings, draw_figure, export_review
+from raw_binary import RAW_OPEN_FILTER
 
 
 class ReviewWorker(QtCore.QThread):
@@ -124,7 +125,7 @@ class PingPongReviewWindow(QtWidgets.QMainWindow):
 
     def choose_files(self):
         names, _ = QtWidgets.QFileDialog.getOpenFileNames(
-            self, "핑퐁 원본 CSV 추가", str(self.input_dir), "CSV (*.csv)")
+            self, "핑퐁 원본 CSV 추가", str(self.input_dir), RAW_OPEN_FILTER)
         if names:
             self.input_dir = Path(names[0]).parent
             self.set_files([*self.paths, *names])

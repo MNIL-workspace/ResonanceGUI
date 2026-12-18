@@ -76,6 +76,8 @@ PowerShell에서 저장된 CSV를 바로 열 수 있습니다.
 
 HF2LI 장치 검색과 별개로 NI-DAQ의 기본 별칭은 `Dev1`이며, `resonance_gui.py`의 `AUTO_DETECT_DAQ`는 기본적으로 `False`입니다. 다른 PC에서는 NI-MAX의 별칭과 채널 배선을 확인하세요. HF2LI 구동 출력 상한은 코드에서 10 Vpk, 공압 제어 출력은 0–10 V로 제한되며, 실제 사용값은 연결된 장비의 허용 범위에 맞춰 설정해야 합니다.
 
+**8. 에어레귤레이터**의 **차압 반전 ⇄** 버튼은 지금 적용 중인 AO0/AO1 전압을 서로 맞바꿔 유동 방향을 한 번에 반대로 바꿉니다. 차압 크기는 그대로 유지되고 방향 선택도 함께 바뀝니다. 적용 중인 차압이 없으면 방향 선택만 바뀝니다. 차압 자동 유지가 실행 중일 때는 비활성화됩니다. Ping-Pong 중에 누르면 수동 압력 변경으로 처리됩니다.
+
 FPGA 메인 GUI에서 **1. 구동 피에조 → Drive Output**으로 NCO 출력 채널을 선택합니다. 기본값은 `DAC_A`이며 마지막 선택을 저장합니다. `DAC_B`로 변경하면 다음 스윕, 보정 또는 PLL 시작부터 적용됩니다. 실행 중인 PLL은 재시작하세요. ADC 입력과 SMR 채널은 그대로 유지됩니다.
 
 FPGA 기본 네트워크 설정은 `fpga_transport.py`의 `NetworkProfile`에 정의되어 있습니다.
@@ -90,29 +92,41 @@ FPGA 기본 네트워크 설정은 `fpga_transport.py`의 `NetworkProfile`에 �
 
 PC 네트워크 인터페이스 및 방화벽 설정을 측정 환경과 맞추세요. FPGA TCP 서버는 단일 클라이언트를 사용하므로 다른 제어 프로그램의 연결을 종료한 뒤 접속합니다.
 
-### 솔레노이드 밸브 2·3 (선택)
+### 솔레노이드 밸브 1·3 (선택)
 
-FPGA 및 HF2LI 메인 창 왼쪽의 **솔레노이드 밸브 2·3 (선택)**에서 수동 펄스를 보낼 수 있습니다. 밸브를 쓰지 않을 때는 설정할 필요가 없습니다. 시작할 때 포트를 검색하거나 열지 않으며, 마지막 연결과 펄스 허용 상태를 복원하지 않습니다. 이 패널은 PyQt5의 QtSerialPort를 사용하고 NI-DAQ이나 압력 조절기에 명령을 보내지 않습니다. 스윕이나 Ping-Pong이 밸브를 자동 구동하지 않습니다.
+FPGA 및 HF2LI 메인 창 왼쪽의 **솔레노이드 밸브 1·3 (선택)**에서 밸브를 켜고 끕니다. 밸브를 쓰지 않을 때는 설정할 필요가 없습니다. 시작할 때 포트를 검색하거나 열지 않고, 마지막 연결과 조작 허용 상태도 복원하지 않습니다. 이 패널은 PyQt5 QtSerialPort만 사용하며 NI-DAQ과 압력 조절기에는 명령을 보내지 않습니다. 변경 이력과 현장 확인 기록은 `VALVE_CHANGES.md`에 있습니다.
 
-1. 첫 확인은 **부하 전원과 공압을 차단하고 잔압을 제거한 뒤 코일을 분리**한 상태에서 합니다. 포트를 열면 Arduino가 재시작될 수 있습니다. 코일과 드라이버 정격은 확인되지 않았으므로 24 V로 가정하지 마세요.
-2. 시리얼 모니터와 Valve.html 등 같은 포트를 사용하는 프로그램을 닫습니다. **포트 검색 → 해당 COM 포트 선택 → 밸브 연결**을 누릅니다. 프로그램은 115200 baud, 8N1, LF로 통신합니다. `flow_firm`의 주기적 P 데이터 또는 `ValveOnly`의 VLV1을 식별한 뒤 두 출력에 OFF를 보내고 응답을 기다립니다.
-3. 보드 표기 **VALVE2 → CH3 / D10**, **VALVE3 → CH4 / D11**을 가정합니다. 실제 커넥터 순서와 구동 극성을 확인하세요. OFF 응답은 펌웨어 상태이며 실제 코일 전류와 밸브의 개폐 상태는 확인할 수 없습니다.
-4. **배선·정격 확인 후 펄스 허용**을 체크하고 원하는 밸브 버튼을 한 번 누릅니다. 한 번에 하나만 동작합니다. **2·3 OFF**는 두 채널에 OFF를 요청하고 펄스 허용을 해제합니다. 연결 해제, 긴급 정지 및 종료 시에도 두 채널의 OFF를 시도합니다.
+**보드와 펌웨어.** 밸브 보드는 flow_module의 Arduino Uno R3(USB `2341:0043`)입니다. 전임자 펌웨어(flow_firm 변형판)는 명령마다 상태가 뒤집히는 토글 방식이라 사용하지 않습니다. `firmware_tools/valve_only/valve_only.ino`(ValveOnly)를 올려 사용합니다.
 
-| 펌웨어 | 펄스 명령 | 정지 방식 |
-|---|---|---|
-| 기존 `flow_firm` | `S31` / `S41` | PC가 약 200 ms 후 `S30`과 `S40`을 보냅니다. 실제 통전 시간은 통신·보드 갱신 주기에 따라 달라집니다. |
-| `ValveOnly` | `P3 200` / `P4 200` 등 | 20~5000 ms 범위에서 보드가 자동 정지합니다. |
+- 업로드: Arduino IDE 2가 설치된 PC에서 `firmware_tools/Upload_ValveOnly.bat`를 실행합니다. 포트는 COM3으로 고정되어 있으니 필요하면 수정하세요. 컴파일, 업로드, 동작 확인까지 한 번에 진행하고 결과는 `firmware_tools/firmware_check/upload_log.txt`에 남습니다.
+- 원래 펌웨어로 되돌리기: `firmware_tools/Read_Uno_Firmware.bat`로 만든 백업 `firmware_tools/firmware_check/uno_flash_backup.hex`(git 제외)를 avrdude로 다시 씁니다.
+- 프로토콜(115200 baud, LF): `S<ch><0|1>`은 명시적 ON/OFF, `A0`은 전체 OFF, `Q`는 상태 조회, `H`는 하트비트입니다. 보드는 200 ms마다 `V abcd`(CH1~4 상태)를 보내고, 리셋 후에는 `Ready ValveOnly 1`을 보냅니다.
+- 안전 장치: 전원을 켜거나 리셋하면 모든 출력이 OFF입니다. **PC 통신이 3초 끊기면 보드가 스스로 모든 밸브를 끕니다**(`TIMEOUT`). GUI는 연결 중 0.5초마다 하트비트를 보냅니다.
 
-**기존 펌웨어는 USB 단절이나 PC 중단 시 계속 통전될 수 있습니다.** 별도 전원 차단 수단을 준비하고, OFF 미확인 시 외부 전원을 차단하여 확인하세요. 재연결은 수동입니다.
+**사용 순서**
+
+1. 같은 COM 포트를 쓰는 프로그램(시리얼 모니터 등)을 닫고 **포트 검색 → 해당 COM 포트 → 밸브 연결**을 누릅니다. GUI는 모든 밸브에 OFF를 보내고 응답을 확인한 뒤에 버튼을 활성화합니다.
+2. **배선·정격 확인 후 밸브 조작 허용**을 체크하고 **VALVE1 · CH2** 또는 **VALVE3 · CH4** 버튼을 누릅니다. 한 번 누르면 ON이 유지되고, 다시 누르면 OFF가 됩니다. 버튼 표시는 보드가 보고한 상태를 따릅니다. **1·3 OFF**는 모든 밸브를 끄고 조작 허용을 해제합니다.
+3. 연결 해제, 긴급 정지, 프로그램 종료 때도 모든 밸브에 OFF를 보내고 응답을 확인합니다.
+4. **자동 닫힘(5초).** 밸브가 연결되어 있으면 다음 경우 5초 뒤 모든 밸브를 끕니다.
+   - Ping-Pong이 멈출 때: 정지 버튼, 무검출 자동 정지, Plotter·PLL 정지, Baseline 시작 등.
+   - 에어레귤레이터 출력이 0 V가 될 때: **두 채널 모두 0V**, 0 V 수동 적용, 차압 자동 유지 종료 등.
+
+   5초 안에 0이 아닌 압력을 다시 적용하거나 Ping-Pong을 시작하면 자동 닫힘이 취소됩니다. 대기 시간은 `valve_gui.py`의 `AUTO_OFF_SECONDS`에서 바꿀 수 있습니다.
+
+채널 배치(2026-12-17 현장 확인): **VALVE1 → CH2 / D9**, **VALVE3 → CH4 / D11**. CH3(D10) 출력은 연결된 밸브를 움직이지 못했습니다. 배치를 바꾸려면 `valve_control.py`의 `CHANNELS`만 수정하면 되고, 패널 표시는 자동으로 따라갑니다. 보드 응답은 펌웨어 상태일 뿐이므로 실제 코일 전류와 밸브 개폐는 현장에서 확인하세요. 응답이 없을 때는 **수신 진단**을 쓰거나, GUI를 닫고 `Run_Valve_USB_Check.bat`를 실행하세요. 둘 다 명령을 보내지 않습니다. `firmware_tools/Channel_Scan.bat`는 CH1~4를 하나씩 3초간 켜서 배선을 확인합니다.
 
 ### 데이터와 저장 위치
 
 - Plotter CSV에는 `Time_s`, `Frequency_Hz`와 진폭·위상·PLL·압력 등의 열이 포함됩니다. 일부 열은 측정 장치에 따라 값이 없을 수 있습니다. 파일 앞부분에는 메타데이터 행이 들어갈 수 있습니다.
+- **원본 기록 형식 (`.rgraw`):** Plotter 원본은 기록 중 바이너리로 쌓이고, "전체 세션 저장"의 기본 형식도 `.rgraw`입니다. 시간·주파수는 float64 그대로, 나머지 측정 열은 float32(유효숫자 약 7자리), 반복되는 문자열은 코드로 저장해 한 행이 124 B입니다 (CSV는 약 450 B). 1800 Sa/s 기준 시간당 약 0.8 GB (CSV 약 2.9 GB)입니다. 저장 대화상자에서 CSV를 고르면 예전과 같은 CSV로 저장됩니다.
+- **임시 기록 폴더:** "전체 원본을 임시 파일에 기록" 옆에서 고릅니다. 비워 두면 시스템 임시 폴더를 쓰고, 첫 `.rgraw` 저장 후 그 저장 폴더로 자동 지정됩니다. 기록을 멈춘 뒤 같은 드라이브에 `.rgraw`로 저장하면 복사 없이 이름만 바뀌므로 디스크를 두 배로 쓰지 않습니다. 기록 중에 저장하면 그 시점까지의 사본이 만들어지고 기록은 계속됩니다. 저장하지 않은 기록은 다음 시작이나 종료 때 삭제됩니다. 프로그램이 비정상 종료되면 `resonance_plotter_unsaved_*.rgraw`가 남고, 완전히 기록된 행은 모두 읽을 수 있습니다.
+- **분석 도구 호환:** Baseline 분석, 오프라인 노이즈 분석, Offline Particle Review, Ping-Pong 리뷰, Baseline 비교는 `.rgraw`와 CSV를 모두 엽니다. 분석 결과 파일은 계속 CSV/JSON입니다.
+- **변환기:** `.\.venv\Scripts\python.exe raw_convert.py 파일또는폴더`는 `.rgraw`를 같은 이름의 CSV로 바꿉니다. `--to-binary`를 붙이면 기존 CSV를 `.rgraw`로 줄입니다 (원본 CSV는 지우지 않습니다). 숫자 열에 숫자가 아닌 값이 있으면 변환하지 않고 알려 줍니다 (`--lossy`를 붙이면 그 값을 NaN으로 저장). 기존 출력 파일은 `--overwrite` 없이는 덮어쓰지 않습니다.
 - 기준 잡음 및 입자 분석의 핵심 입력 열은 `Time_s`와 `Frequency_Hz`입니다. 기준 잡음 분석에는 중복 없이 증가하는 시간값과 유한한 수치가 필요합니다.
 - 스윕 및 분석 도구는 기능에 따라 CSV, NPZ, JSON과 그래프 파일을 저장합니다. 저장 위치는 각 도구의 내보내기 기능에서 선택합니다.
 - 소스 실행 시 GUI 상태는 `.resonance_state/`에 보관됩니다.
-- 원시 측정 CSV와 `outputs/`, `diagnostics/` 등의 생성 산출물은 `.gitignore`로 제외됩니다. 실험 데이터는 별도로 백업하세요.
+- 원시 측정 CSV와 `outputs/` 등의 생성 산출물, 그리고 실험별 분석 스크립트와 결과(`analysis/`, `analysis_outputs/`, `diagnostics/`)는 `.gitignore`로 제외됩니다. 실험 데이터와 분석 스크립트는 별도로 백업하세요.
 
 ### 코드 구성 및 검증
 
@@ -205,6 +219,8 @@ To open a saved CSV directly from PowerShell, pass its path to the launcher.
 
 The NI-DAQ alias defaults to `Dev1`, with `AUTO_DETECT_DAQ = False` in `resonance_gui.py`, independently of HF2LI discovery. Check NI-MAX aliases and wiring when moving to another PC. The code limits HF2LI drive output to 10 Vpk and pneumatic control output to 0–10 V; choose operating values appropriate for the connected equipment.
 
+In **8. Air regulator**, **Reverse ΔP ⇄** swaps the applied AO0/AO1 voltages to reverse the flow in one click. The magnitude is kept and the direction selector follows. With no differential applied, only the selector changes. The button is disabled while the differential-pressure hold runs. During Ping-Pong it counts as a manual pressure change.
+
 Default FPGA networking is defined by `NetworkProfile` in `fpga_transport.py`:
 
 | Setting | Default |
@@ -217,22 +233,33 @@ Default FPGA networking is defined by `NetworkProfile` in `fpga_transport.py`:
 
 Match the PC network interface and firewall settings to the measurement setup. The FPGA TCP server accepts one client, so disconnect other control software before connecting.
 
-### Optional solenoid valves 2 and 3
+### Optional solenoid valves 1 and 3
 
-In either main GUI, open **Solenoid valves 2 & 3 (optional)**. No port is scanned or opened at startup. Neither connection nor arming is restored. This manual panel uses PyQt5 QtSerialPort, independently of NI-DAQ, pressure control and Ping-Pong.
+In either main GUI, open **Solenoid valves 1·3 (optional)**. No port is scanned or opened at startup, and neither the connection nor the arm state is restored. The panel uses PyQt5 QtSerialPort only and never commands NI-DAQ or the pressure regulator. See `VALVE_CHANGES.md` for the change history and on-site checks.
 
-- First disconnect load power and air, vent residual pressure and disconnect the coils. Opening USB may reset the Arduino. Verify wiring, polarity and supply ratings before energizing. Do not assume 24 V.
-- Close other serial clients. Select **Scan ports → board port → Connect valves**. The worker listens at 115200 baud, 8N1, LF for periodic `flow_firm` P frames or `ValveOnly` VLV1 frames. Both OFF replies are required before arming.
-- Verify the assumed connector mapping **VALVE2 → CH3 / D10**, **VALVE3 → CH4 / D11**. Replies indicate firmware state only. Arm, then press one valve button for a pulse. **2·3 OFF** stops and disarms both outputs. Disconnect, emergency stop and exit also request OFF.
-- With `ValveOnly`, the board times 20–5000 ms pulses. With `flow_firm`, the PC sends OFF after approximately 200 ms. **USB or PC failure can leave the legacy coil energized.** Keep an independent power cutoff available and disconnect external power if OFF is unconfirmed.
+**Board and firmware.** The valve board is the flow_module Arduino Uno R3 (USB `2341:0043`). The predecessor's flow_firm build toggles a valve on every command and is not used. Upload `firmware_tools/valve_only/valve_only.ino` (ValveOnly) with `firmware_tools/Upload_ValveOnly.bat`. This needs Arduino IDE 2 and uses COM3; edit the file if your port differs. The original flash can be restored from `firmware_tools/firmware_check/uno_flash_backup.hex`, a local backup that is not tracked by git. Protocol at 115200 baud, LF:
+- Commands: `S<ch><0|1>` sets a channel explicitly, `A0` turns all OFF, `Q` queries, `H` is a heartbeat.
+- Reports: `V abcd` every 200 ms, and `Ready ValveOnly 1` after reset.
+- Safety: all outputs are OFF at power-up. **If the PC is silent for 3 s the board turns every valve OFF by itself.** The GUI sends a heartbeat every 0.5 s.
+
+**Using the panel**
+- Close other serial clients, then choose **Scan ports → board port → Connect valves**. All OFF replies are required before the buttons are enabled.
+- Arm, then click **VALVE1 · CH2** or **VALVE3 · CH4**. One click holds the valve ON and a second click turns it OFF. Buttons follow the board's reports. **1·3 OFF** turns everything OFF and disarms. Disconnect, emergency stop and exit also turn every valve OFF.
+- **Automatic close after 5 s.** While connected, all valves are turned OFF 5 s after Ping-Pong stops for any reason, or after the air-regulator output is set to 0 V (zero button, manual 0 V, or end of the differential-pressure hold). Applying a non-zero pressure or starting Ping-Pong within those 5 s cancels the close. The delay is `AUTO_OFF_SECONDS` in `valve_gui.py`.
+
+Channel mapping, checked on site on 2026-12-17: **VALVE1 → CH2 / D9**, **VALVE3 → CH4 / D11**. The CH3 (D10) output did not drive its valve. To change the mapping, edit `CHANNELS` in `valve_control.py`; the panel labels follow. Replies report firmware state only, so verify coil current and valve position on site. For a silent board, use **Listen only** or `Run_Valve_USB_Check.bat`; neither sends commands. `firmware_tools/Channel_Scan.bat` switches CH1–4 ON for 3 s each to identify the wiring.
 
 ### Data and storage
 
 - Plotter CSV exports contain `Time_s`, `Frequency_Hz`, and amplitude, phase, PLL, and pressure fields. Some fields may be unavailable for a given device. Metadata rows may precede the column header.
+- **Raw recording format (`.rgraw`):** Plotter raw rows are spooled in binary and "전체 세션 저장" saves `.rgraw` by default. Time and frequency stay float64, other measured columns are float32 (about 7 significant digits) and repeated strings are stored as codes: 124 B per row instead of about 450 B in CSV, about 0.8 GB/h at 1800 Sa/s instead of 2.9 GB/h. Choose CSV in the save dialog for the previous CSV layout.
+- **Spool folder:** set next to "전체 원본을 임시 파일에 기록". Empty uses the system temp folder and is set to the first `.rgraw` save folder. Saving `.rgraw` after the Plotter stops, on the same drive, renames the spool instead of copying it, so a save does not need twice the space. Saving while recording writes a snapshot and recording continues. Unsaved spools are deleted at the next start or on exit. After a crash `resonance_plotter_unsaved_*.rgraw` remains and every complete row is readable.
+- **Analysis compatibility:** Baseline analysis, offline noise analysis, Offline Particle Review, Ping-Pong review and baseline comparison open both `.rgraw` and CSV. Analysis outputs remain CSV/JSON.
+- **Converter:** `.\.venv\Scripts\python.exe raw_convert.py FILE_OR_FOLDER` writes a CSV beside each `.rgraw`. `--to-binary` shrinks existing CSV recordings to `.rgraw` (the CSV is kept). Non-numeric cells in numeric columns stop the conversion unless `--lossy` stores them as NaN. Existing outputs are not overwritten without `--overwrite`.
 - The core input columns for baseline and particle analysis are `Time_s` and `Frequency_Hz`. Baseline analysis requires strictly increasing timestamps and finite numeric values.
 - Sweep and analysis tools export CSV, NPZ, JSON, and graph files depending on the feature. Choose the destination through each tool's export controls.
 - GUI state is stored in `.resonance_state/` when running from source.
-- `.gitignore` excludes raw measurement CSV files and generated artifacts in directories such as `outputs/` and `diagnostics/`. Back up experimental data separately.
+- `.gitignore` excludes raw measurement CSV files, generated artifacts such as `outputs/`, and the per-experiment analysis scripts and results in `analysis/`, `analysis_outputs/` and `diagnostics/`. Back up experimental data and analysis scripts separately.
 
 ### Offline particle review
 
@@ -306,7 +333,9 @@ control. Connect to the channel-A board and open **고정 주파수 구동 · I/
 the reconnect control. Confirm the DAC selected in **Drive Output** before starting.
 The CSV records this channel as `FPGA_drive_output`. The PLL center and current drive are initial suggestions,
 not automatically applied. Choose a frequency and a bench-verified drive
-fraction, select a new CSV, then click **정지** when finished. Nothing is driven
+fraction, select a new output file (`.rgraw` by default, 32 B per I/Q pair
+instead of about 100 B in CSV; choose CSV in the dialog for the old layout,
+or convert later with `raw_convert.py`), then click **정지** when finished. Nothing is driven
 just by opening the dialog. No pressure outputs are changed by this mode.
 
 This uses the existing sweep preset's signed mixdown stream (including its AGC

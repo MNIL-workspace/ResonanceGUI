@@ -27,6 +27,7 @@ from particle_review_mit_signal_gui import MitSignalPanel
 from particle_review_core import sample_window_stats
 from particle_detection import DetectionOptions, detect_offline, AnalysisCancelled
 from particle_review_io import load_review_csv
+from raw_binary import RAW_OPEN_FILTER
 
 
 class OverviewTimeAxis(pg.AxisItem):
@@ -450,7 +451,7 @@ class ReviewWindow(QtWidgets.QMainWindow):
 
     def choose_file(self):
         if self.events and QtWidgets.QMessageBox.question(self,'다른 파일 열기','현재 후보 검토 내용은 저장하지 않으면 사라집니다. 계속할까요?')!=QtWidgets.QMessageBox.Yes:return
-        path,_=QtWidgets.QFileDialog.getOpenFileName(self,'원시 CSV 선택','','CSV (*.csv)')
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,'원시 CSV 선택','',RAW_OPEN_FILTER)
         if path:self.begin_load(path)
 
     def update_overview_time_display(self, checked=False):

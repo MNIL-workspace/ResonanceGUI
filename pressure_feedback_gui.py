@@ -159,7 +159,7 @@ class PressureFeedbackMixin:
 
     def _lock_pressure_feedback_controls(self, locked):
         if locked:
-            widgets = [self.pressure_apply_btn, self.pressure_base_apply_btn,
+            widgets = [self.pressure_apply_btn, self.pressure_reverse_btn, self.pressure_base_apply_btn,
                        self.pp_base_v_spin, self.pp_delta_v_spin, self.pressure_direction_combo,
                        self.pressure_monitor_btn, self.pressure_feedback_start_btn,
                        self.pressure_feedback_advanced, self.pp_start_btn,
@@ -227,6 +227,8 @@ class PressureFeedbackMixin:
         self.pressure_applied_label.setText(f"마지막 명령: AO0 {a:.4f} V / AO1 {b:.4f} V{suffix}")
         self.pressure_feedback_status.setText("FAULT · " + worker.error if worker.error else
             "OFF · " + ("두 출력 0 V 명령 완료" if (a, b) == (0., 0.) else "마지막 전압 유지"))
+        if (a, b) == (0., 0.) and hasattr(self, "_schedule_valve_auto_off"):
+            self._schedule_valve_auto_off("에어레귤레이터 0 V")
         self._pressure_feedback_event("stop", error=worker.error, final_pair=list(worker.last_pair),
                                       output_known=worker.output_known, control_log=str(worker.log_path))
         self._switch_event_pending = True

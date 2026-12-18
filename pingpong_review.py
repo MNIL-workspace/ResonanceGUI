@@ -13,6 +13,8 @@ from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 
+import raw_binary
+
 from live_particle_peaks import calibrate_peak_detector, detect_peak_trains
 from live_savgol import filter_frequency_ms
 from particle_detection import AnalysisCancelled
@@ -37,6 +39,9 @@ PAIR_COLUMNS = [
 
 def read_metadata(path):
     keys = ("SessionID", "Measurement_start_timestamp_local")
+    if raw_binary.is_raw_binary(path):
+        _, stored, _ = raw_binary.read_header(path)
+        return {key: stored[key] for key in keys if key in stored}
     wanted = tuple(f"# Metadata,{key}," for key in keys)
     metadata = {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
@@ -56,7 +61,12 @@ def read_metadata(path):
 def blocks(path):
     last_pair = None
     leg = 0
-    for data in pd.read_csv(path, usecols=FIELDS, dtype=float, comment="#", chunksize=800000):
+    if raw_binary.is_raw_binary(path):
+        chunks = (frame.astype(float) for _, frame in
+                  raw_binary.iter_frames(path, chunk_rows=800000, usecols=FIELDS))
+    else:
+        chunks = pd.read_csv(path, usecols=FIELDS, dtype=float, comment="#", chunksize=800000)
+    for data in chunks:
         block = data[FIELDS].to_numpy().T
         commands = block[2:]
         changed = np.r_[last_pair is not None and np.any(commands[:, 0] != last_pair),
